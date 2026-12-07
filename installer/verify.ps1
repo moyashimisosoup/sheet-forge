@@ -25,10 +25,27 @@ function Smoke($exe){
   if(!$p.WaitForExit(60000)){$p.Kill();throw 'Smoke timeout'}
   if($p.ExitCode -ne 0){throw 'Smoke failed'}
 }
+Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class ForgePaths {
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+  private static extern uint GetLongPathName(string shortPath, StringBuilder longPath, uint length);
+  public static string LongPath(string path) {
+    var b=new StringBuilder(32768);
+    uint n=GetLongPathName(path,b,(uint)b.Capacity);
+    if(n==0 || n>=b.Capacity) return System.IO.Path.GetFullPath(path);
+    return b.ToString();
+  }
+}
+'@
 function Assert-Link($path,$exe){
   if(!(Test-Path $path)){throw 'Missing shortcut'}
   $lnk=(New-Object -ComObject WScript.Shell).CreateShortcut($path)
-  if($lnk.TargetPath -ne $exe){throw 'Incorrect shortcut'}
+  $actual=[ForgePaths]::LongPath($lnk.TargetPath)
+  $expected=[ForgePaths]::LongPath($exe)
+  if($actual -ne $expected -or $lnk.Arguments -ne ''){throw "Incorrect shortcut: $path actual=[$actual] expected=[$expected] arguments=[$($lnk.Arguments)]"}
 }
 New-Item -ItemType Directory -Path (Join-Path $data 'Data'),(Join-Path $data 'Updates'),$unknown -Force | Out-Null
 $canary=Join-Path $data 'Data\fictional-preserve.txt'

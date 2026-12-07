@@ -92,9 +92,19 @@ function GetFileAttributesW(Path: String): LongWord;
 function GetDriveTypeW(Path: String): Integer;
   external 'GetDriveTypeW@kernel32.dll stdcall';
 
+function GetLongPathNameW(ShortPath: String; LongPath: String; BufferLen: LongWord): LongWord;
+  external 'GetLongPathNameW@kernel32.dll stdcall';
+
 function Canonical(Path: String): String;
+var Buf: String; N: LongWord;
 begin
   Result := Lowercase(ExpandFileName(Path));
+  SetLength(Buf,32768);
+  N := GetLongPathNameW(Result,Buf,32768);
+  if (N > 0) and (N < 32768) then begin
+    SetLength(Buf,N);
+    Result := Lowercase(Buf);
+  end;
   while (Length(Result) > 3) and (Result[Length(Result)] = '\') do
     Delete(Result, Length(Result), 1);
 end;
