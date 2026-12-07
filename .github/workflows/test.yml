@@ -81,8 +81,7 @@ jobs:
           $cert=New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Sheet Forge synthetic test only' -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(2)
           $cer=Join-Path $env:RUNNER_TEMP 'sheetforge-ci-only.cer'
           Export-Certificate -Cert $cert -FilePath $cer | Out-Null
-          # Hosted disposable runner only. Machine store avoids the interactive
-          # CurrentUser Root confirmation dialog; no production trust is changed.
+          # Disposable hosted CI runner: avoid interactive per-user Root dialog.
           certutil.exe -f -addstore Root $cer | Out-Null
           if($LASTEXITCODE -ne 0){throw 'CI root install failed'}
           "SHEET_FORGE_CI_TEST_THUMB=$($cert.Thumbprint)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
@@ -103,20 +102,7 @@ jobs:
         shell: pwsh
         run: |
           $t=$env:SHEET_FORGE_CI_TEST_THUMB
-          if($t -match '^[A-Fa-f0-9]{40}
-        shell: pwsh
-        run: |
-          $exe=Get-Item setup-dist/SheetForge-Setup-0.1.1.exe
-          $hash=(Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          [IO.File]::WriteAllText((Join-Path $exe.DirectoryName 'SETUP-SHA256.txt'),"$hash  $($exe.Name)"+[Environment]::NewLine)
-          Write-Host "Signature status: $((Get-AuthenticodeSignature -LiteralPath $exe.FullName).Status)"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SheetForge-0.1.1-evaluation-setup
-          path: setup-dist/
-          if-no-files-found: error
-          retention-days: 30
-){
+          if($t -match '^[A-Fa-f0-9]{40}$'){
             certutil.exe -delstore Root $t | Out-Null
             certutil.exe -delstore TrustedPublisher $t | Out-Null
             Remove-Item -LiteralPath "Cert:\CurrentUser\My\$t" -DeleteKey -ErrorAction SilentlyContinue
