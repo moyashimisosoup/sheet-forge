@@ -1,0 +1,225 @@
+"""Tk desktop candidate. Synthetic fixtures only until acceptance."""
+from __future__ import annotations
+import io
+import json
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+from pathlib import Path
+from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
+from sheet_forge.studio import load_project, build, Rule
+from sheet_forge.core import save_candidate, KINDS
+
+KINDS_JA = {"name":"氏名","kana":"フリガナ","email":"メール","phone":"電話",
+"address":"住所","id":"ID","category":"選択肢","date":"日付","number":"数値",
+"bool":"真偽値","text":"自由記述","blank":"空欄化","remove":"除外"}
+REVERSE = {v:k for k,v in KINDS_JA.items()}
+
+class StudioApp:
+    def __init__(self, root):
+        self.root = root
+        root.title("Sheet Forge | 評価版")
+        root.geometry("1060x720")
+        root.minsize(760,520)
+        self.path = None
+        self.project = None
+        self.rules = {}
+        self.approved_sheets = set()
+        self.selection = {}
+        self.candidate = None
+        self.report = None
+        self.active = None
+        self.editing = False
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        style.configure("TButton",padding=6)
+        style.configure("Treeview",rowheight=27)
+        style.configure("Heading.TLabel",font=("Segoe UI",16,"bold"))
+        header=ttk.Frame(root,padding=(16,12)); header.pack(fill="x")
+        ttk.Label(header,text="Sheet Forge",style="Heading.TLabel").pack(side="left")
+        ttk.Label(header,text="評価版 / 架空データ専用 / 端末内処理").pack(side="right")
+        tools=ttk.Frame(root,padding=(16,4)); tools.pack(fill="x")
+        ttk.Button(tools,text="Excelを開く",command=self.open).pack(side="left")
+        ttk.Button(tools,text="リセット",command=self.reset).pack(side="left",padx=5)
+        ttk.Label(tools,text="生成行数").pack(side="left",padx=(16,4))
+        self.rows=tk.StringVar(value="10")
+        ttk.Spinbox(tools,from_=0,to=1000,textvariable=self.rows,width=7).pack(side="left")
+        self.rows.trace_add("write",lambda *_:self.invalidate())
+        ttk.Button(tools,text="生成プレビュー",command=self.preview).pack(side="right")
+        self.save_btn=ttk.Button(tools,text="候補を保存",command=self.save,state="disabled")
+        self.save_btn.pack(side="right",padx=6)
+        self.schema_btn=ttk.Button(tools,text="構造JSON保存",command=self.save_schema,state="disabled")
+        self.schema_btn.pack(side="right")
+        pane=ttk.Panedwindow(root,orient="horizontal"); pane.pack(fill="both",expand=True,padx=16,pady=8)
+        left=ttk.Frame(pane,padding=6); pane.add(left,weight=1)
+        center=ttk.Frame(pane,padding=6); pane.add(center,weight=5)
+        ttk.Label(left,text="シート / 表領域").pack(anchor="w")
+        self.sheets=tk.Listbox(left,exportselection=False,height=8,width=22)
+        self.sheets.pack(fill="both",expand=True,pady=5)
+        self.sheets.bind("<<ListboxSelect>>",self.choose_sheet)
+        self.range_var=tk.StringVar()
+        ttk.Label(left,text="範囲（例 B3:F20）").pack(anchor="w")
+        ttk.Entry(left,textvariable=self.range_var).pack(fill="x")
+        ttk.Button(left,text="範囲を再解析",command=self.reselect).pack(fill="x",pady=5)
+        self.keep_sheet=tk.BooleanVar()
+        ttk.Checkbutton(left,text="元シート名を保持（要確認）",variable=self.keep_sheet,command=self.sheet_approval).pack(anchor="w")
+        self.tabs=ttk.Notebook(center); self.tabs.pack(fill="both",expand=True)
+        fields=ttk.Frame(self.tabs); result=ttk.Frame(self.tabs)
+        self.tabs.add(fields,text="生成規則"); self.tabs.add(result,text="出力プレビュー")
+        self.table=ttk.Treeview(fields,columns=("source","label","kind","pattern","keep","link"),show="headings",height=11)
+        for k,n,w in [("source","列",45),("label","元見出し（端末内）",150),("kind","生成型",100),("pattern","ID形式",100),("keep","見出し保持",85),("link","連動グループ",100)]:
+            self.table.heading(k,text=n); self.table.column(k,width=w,minwidth=35)
+        self.table.pack(fill="both",expand=True,side="top")
+        self.table.bind("<<TreeviewSelect>>",self.choose_field)
+        edit=ttk.LabelFrame(fields,text="選択列の規則",padding=8); edit.pack(fill="x",pady=8)
+        self.kind=tk.StringVar(value="自由記述"); self.pattern=tk.StringVar()
+        self.keep=tk.BooleanVar(); self.link=tk.StringVar()
+        ttk.Label(edit,text="生成型").grid(row=0,column=0,sticky="w")
+        ttk.Combobox(edit,state="readonly",textvariable=self.kind,values=list(KINDS_JA.values()),width=14).grid(row=1,column=0,sticky="ew",padx=(0,8))
+        ttk.Label(edit,text="ID形式 D=数字 U/L=英字").grid(row=0,column=1,sticky="w")
+        ttk.Entry(edit,textvariable=self.pattern,width=22).grid(row=1,column=1,sticky="ew",padx=(0,8))
+        ttk.Label(edit,text="ID連動グループ").grid(row=0,column=2,sticky="w")
+        ttk.Entry(edit,textvariable=self.link,width=14).grid(row=1,column=2,sticky="ew")
+        ttk.Checkbutton(edit,text="この元見出しを保持（機密なしと確認）",variable=self.keep).grid(row=2,column=0,columnspan=2,sticky="w",pady=5)
+        ttk.Button(edit,text="規則を適用",command=self.apply).grid(row=2,column=2,sticky="e")
+        self.preview_text=tk.Text(result,wrap="none",state="disabled",font=("Consolas",10))
+        self.preview_text.pack(fill="both",expand=True)
+        self.review=tk.BooleanVar()
+        ttk.Checkbutton(result,text="出力全体を別途確認する必要があることを理解した",variable=self.review,command=self.refresh_save).pack(anchor="w",pady=5)
+        self.status=tk.StringVar(value="架空のExcelで評価してください。実データは使用しないでください。")
+        ttk.Label(root,textvariable=self.status,padding=(16,8),wraplength=1000).pack(fill="x")
+
+    def invalidate(self):
+        self.candidate=None; self.report=None
+        if hasattr(self,"review"):
+            self.review.set(False)
+        if hasattr(self,"save_btn"):
+            self.save_btn.configure(state="disabled")
+        if hasattr(self,"preview_text"):
+            self.preview_text.configure(state="normal")
+            self.preview_text.delete("1.0","end")
+            self.preview_text.configure(state="disabled")
+
+    def refresh_save(self):
+        self.save_btn.configure(state="normal" if self.candidate is not None and self.review.get() else "disabled")
+
+    def reset(self):
+        self.invalidate(); self.path=None; self.project=None; self.rules={}; self.approved_sheets=set()
+        self.selection={}; self.active=None
+        self.sheets.delete(0,"end"); self.table.delete(*self.table.get_children())
+        self.range_var.set(""); self.keep_sheet.set(False)
+        self.schema_btn.configure(state="disabled")
+        self.status.set("リセットしました。")
+
+    def open(self):
+        p=filedialog.askopenfilename(filetypes=[("Excel workbook","*.xlsx")])
+        if not p: return
+        self.reset()
+        try:
+            candidate=load_project(Path(p))
+        except Exception:
+            messagebox.showerror("読み込み停止","対応形式・サイズ・表領域を確認してください。結合セルを含む範囲は未対応です。"); return
+        self.path=Path(p); self.project=candidate
+        self.populate()
+        self.status.set("元見出しは端末内だけに表示します。初期値はすべて一般化です。")
+
+    def populate(self):
+        self.sheets.delete(0,"end"); self.selection={}
+        for r in self.project.regions:
+            self.sheets.insert("end",f"{r.sheet}: {r.label}")
+            self.selection[r.sheet]=f"{get_column_letter(r.left)}{r.top}:{get_column_letter(r.right)}{r.bottom}"
+        self.sheets.selection_set(0); self.choose_sheet()
+        self.schema_btn.configure(state="normal")
+
+    def choose_sheet(self,event=None):
+        if not self.project or not self.sheets.curselection(): return
+        r=self.project.regions[self.sheets.curselection()[0]]; self.active=r
+        self.range_var.set(self.selection[r.sheet]); self.keep_sheet.set(r.sheet in self.approved_sheets)
+        self.table.delete(*self.table.get_children())
+        for f in r.fields:
+            rule=self.rules.get((r.sheet,f.column),Rule(f.kind,f.pattern))
+            self.table.insert("","end",iid=str(f.column),values=(get_column_letter(f.column),f.label,KINDS_JA[rule.kind],rule.pattern,"保持" if rule.approved_label else "一般化",rule.link))
+        kids=self.table.get_children()
+        if kids: self.table.selection_set(kids[0]); self.choose_field()
+
+    def choose_field(self,event=None):
+        if not self.active or not self.table.selection(): return
+        col=int(self.table.selection()[0])
+        f=next(f for f in self.active.fields if f.column==col)
+        r=self.rules.get((self.active.sheet,col),Rule(f.kind,f.pattern))
+        self.kind.set(KINDS_JA[r.kind]); self.pattern.set(r.pattern)
+        self.keep.set(r.approved_label); self.link.set(r.link)
+
+    def apply(self):
+        if not self.active or not self.table.selection(): return
+        col=int(self.table.selection()[0]); k=REVERSE[self.kind.get()]
+        if self.keep.get() and not messagebox.askyesno("見出し保持","この見出しに機密情報がないと確認しましたか？"):
+            return
+        self.rules[(self.active.sheet,col)]=Rule(k,self.pattern.get().strip() if k=="id" else "",self.keep.get(),self.link.get().strip() if k=="id" else "")
+        self.invalidate(); self.choose_sheet()
+        self.status.set("規則を適用しました。")
+
+    def sheet_approval(self):
+        if not self.active: return
+        if self.keep_sheet.get():
+            if not messagebox.askyesno("シート名保持","このシート名に機密情報がないと確認しましたか？"):
+                self.keep_sheet.set(False); return
+            self.approved_sheets.add(self.active.sheet)
+        else: self.approved_sheets.discard(self.active.sheet)
+        self.invalidate()
+
+    def reselect(self):
+        if not self.active or not self.path: return
+        chosen=dict(self.selection); chosen[self.active.sheet]=self.range_var.get().strip()
+        try: new=load_project(self.path,chosen)
+        except Exception:
+            messagebox.showerror("範囲エラー","範囲・非表示・結合セルを確認してください。"); return
+        self.invalidate(); self.project=new; self.rules={}; self.approved_sheets=set(); self.populate()
+        self.status.set("範囲を更新しました。安全のためすべての保持承認・規則をリセットしました。")
+
+    def preview(self):
+        if not self.project: return
+        self.invalidate()
+        try:
+            raw,report=build(self.project,int(self.rows.get()),self.rules,self.approved_sheets)
+            w=load_workbook(io.BytesIO(raw),read_only=True,data_only=False)
+            try:
+                chunks=[]
+                for s in w.worksheets:
+                    chunks.append("["+s.title+"]")
+                    for row in s.iter_rows(max_row=min(11,s.max_row),values_only=True):
+                        chunks.append("\t".join("" if v is None else str(v) for v in row))
+                    chunks.append("")
+            finally: w.close()
+            self.candidate=raw; self.report=report
+            self.preview_text.configure(state="normal")
+            self.preview_text.insert("1.0","\n".join(chunks)+"\n"+json.dumps(report,ensure_ascii=False,indent=2))
+            self.preview_text.configure(state="disabled"); self.tabs.select(1)
+            self.status.set("候補生成・基本検査完了。プレビューは先頭10行です。全体の人手確認が必要です。")
+        except Exception:
+            messagebox.showerror("生成停止","規則、IDの容量、元情報との一致、生成行数を確認してください。")
+
+    def save(self):
+        if self.candidate is None or not self.review.get(): return
+        dest=filedialog.asksaveasfilename(defaultextension=".xlsx",initialfile="synthetic-candidate.xlsx",filetypes=[("Excel workbook","*.xlsx")])
+        if not dest: return
+        try:
+            save_candidate(self.candidate,Path(dest))
+            self.status.set("候補保存完了。AI共有前に全体を確認してください。")
+        except Exception: messagebox.showerror("保存停止","既存ファイルには上書きしません。別名で保存してください。")
+
+    def save_schema(self):
+        if not self.project: return
+        if not messagebox.askyesno("構造情報","項目型・構造にも機密性があります。生成したJSONを共有前に確認してください。"): return
+        dest=filedialog.asksaveasfilename(defaultextension=".json",initialfile="schema-candidate.json",filetypes=[("JSON","*.json")])
+        if not dest: return
+        try:
+            with Path(dest).open("x",encoding="utf-8") as f: json.dump(self.project.schema(),f,ensure_ascii=False,indent=2)
+        except Exception: messagebox.showerror("保存停止","別の保存先を選択してください。")
+
+def main():
+    root=tk.Tk()
+    StudioApp(root)
+    root.mainloop()
+
+if __name__=="__main__": main()
