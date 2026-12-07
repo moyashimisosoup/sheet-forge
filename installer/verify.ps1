@@ -29,9 +29,29 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Text;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+[ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IForgeShellLinkW {
+  [PreserveSig] int GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path,int length,IntPtr findData,uint flags);
+  void GetIDList(); void SetIDList(); void GetDescription(); void SetDescription();
+  void GetWorkingDirectory(); void SetWorkingDirectory();
+  [PreserveSig] int GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder args,int length);
+}
 public static class ForgePaths {
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
   private static extern uint GetLongPathName(string shortPath, StringBuilder longPath, uint length);
+  public static string[] ReadLink(string path) {
+    object obj=Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
+    try {
+      ((IPersistFile)obj).Load(path,0);
+      var link=(IForgeShellLinkW)obj;
+      var target=new StringBuilder(32768);
+      var args=new StringBuilder(32768);
+      Marshal.ThrowExceptionForHR(link.GetPath(target,target.Capacity,IntPtr.Zero,4));
+      Marshal.ThrowExceptionForHR(link.GetArguments(args,args.Capacity));
+      return new[]{target.ToString(),args.ToString()};
+    } finally { Marshal.FinalReleaseComObject(obj); }
+  }
   public static string LongPath(string path) {
     var b=new StringBuilder(32768);
     uint n=GetLongPathName(path,b,(uint)b.Capacity);
@@ -42,10 +62,10 @@ public static class ForgePaths {
 '@
 function Assert-Link($path,$exe){
   if(!(Test-Path $path)){throw 'Missing shortcut'}
-  $lnk=(New-Object -ComObject WScript.Shell).CreateShortcut($path)
-  $actual=[ForgePaths]::LongPath($lnk.TargetPath)
+  $link=[ForgePaths]::ReadLink($path)
+  $actual=[ForgePaths]::LongPath($link[0])
   $expected=[ForgePaths]::LongPath($exe)
-  if($actual -ne $expected -or $lnk.Arguments -ne ''){throw "Incorrect shortcut: $path actual=[$actual] expected=[$expected] arguments=[$($lnk.Arguments)]"}
+  if($actual -ne $expected -or $link[1] -ne ''){throw "Incorrect shortcut: $path actual=[$actual] expected=[$expected] arguments=[$($lnk.Arguments)]"}
 }
 New-Item -ItemType Directory -Path (Join-Path $data 'Data'),(Join-Path $data 'Updates'),$unknown -Force | Out-Null
 $canary=Join-Path $data 'Data\fictional-preserve.txt'

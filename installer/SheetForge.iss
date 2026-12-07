@@ -24,7 +24,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 DisableDirPage=no
-DisableProgramGroupPage=no
+DisableProgramGroupPage=yes
 AllowRootDirectory=no
 AllowNetworkDrive=no
 AllowUNCPath=no
@@ -212,33 +212,63 @@ begin
   end;
 end;
 
+function OwnedLink(LinkPath, Name: String): Boolean; forward;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var LinkPath: String;
 begin
   Result := CheckDestination(WizardDirValue);
+  if Result <> '' then Exit;
+  Result := CustomMessage('SafePath');
+  LinkPath := ExpandConstant('{group}\Sheet Forge.lnk');
+  if FileExists(LinkPath) and (not OwnedLink(LinkPath,'MenuLinkHash')) then Exit;
+  LinkPath := ExpandConstant('{userdesktop}\Sheet Forge.lnk');
+  if WizardIsTaskSelected('desktopicon') and FileExists(LinkPath) and (not OwnedLink(LinkPath,'DesktopLinkHash')) then Exit;
+  LinkPath := ExpandConstant('{userstartup}\Sheet Forge.lnk');
+  if WizardIsTaskSelected('startup') and FileExists(LinkPath) and (not OwnedLink(LinkPath,'StartupLinkHash')) then Exit;
+  Result := '';
 end;
 
-function OwnShortcut(LinkPath, Root: String): Boolean;
-var Shell, Link: Variant; Target: String;
+function OwnedLink(LinkPath, Name: String): Boolean;
+var Stored: String;
 begin
   Result := False;
   if not FileExists(LinkPath) then Exit;
+  if not RegQueryStringValue(HKCU, 'Software\Sheet Forge\Installer', Name, Stored) then Exit;
   try
-    Shell := CreateOleObject('WScript.Shell');
-    Link := Shell.CreateShortcut(LinkPath);
-    Target := Canonical(Link.TargetPath);
-    Result := (Pos(AddBackslash(Canonical(Root)) + 'versions\', Target) = 1) and
-      (ExtractFileName(Target) = 'sheetforge.exe');
+    Result := (Stored <> '') and (CompareText(Stored, GetSHA256OfFile(LinkPath)) = 0);
   except
     Result := False;
   end;
+end;
+
+procedure RememberLink(LinkPath, Name: String; Selected: Boolean);
+begin
+  if Selected and FileExists(LinkPath) then
+    RegWriteStringValue(HKCU,'Software\Sheet Forge\Installer',Name,GetSHA256OfFile(LinkPath))
+  else RegDeleteValue(HKCU,'Software\Sheet Forge\Installer',Name);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var Existing: String;
 begin
   if (CurStep = ssInstall) and RegisteredDir(Existing) then begin
-    if (not WizardIsTaskSelected('startup')) and OwnShortcut(ExpandConstant('{userstartup}\Sheet Forge.lnk'),Existing) then DeleteFile(ExpandConstant('{userstartup}\Sheet Forge.lnk'));
-    if (not WizardIsTaskSelected('desktopicon')) and OwnShortcut(ExpandConstant('{userdesktop}\Sheet Forge.lnk'),Existing) then DeleteFile(ExpandConstant('{userdesktop}\Sheet Forge.lnk'));
+    if (not WizardIsTaskSelected('startup')) and OwnedLink(ExpandConstant('{userstartup}\Sheet Forge.lnk'),'StartupLinkHash') then DeleteFile(ExpandConstant('{userstartup}\Sheet Forge.lnk'));
+    if (not WizardIsTaskSelected('desktopicon')) and OwnedLink(ExpandConstant('{userdesktop}\Sheet Forge.lnk'),'DesktopLinkHash') then DeleteFile(ExpandConstant('{userdesktop}\Sheet Forge.lnk'));
+  end;
+  if CurStep = ssPostInstall then begin
+    RememberLink(ExpandConstant('{userstartup}\Sheet Forge.lnk'),'StartupLinkHash',WizardIsTaskSelected('startup'));
+    RememberLink(ExpandConstant('{userdesktop}\Sheet Forge.lnk'),'DesktopLinkHash',WizardIsTaskSelected('desktopicon'));
+    RememberLink(ExpandConstant('{group}\Sheet Forge.lnk'),'MenuLinkHash',True);
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then begin
+    RegDeleteValue(HKCU,'Software\Sheet Forge\Installer','StartupLinkHash');
+    RegDeleteValue(HKCU,'Software\Sheet Forge\Installer','DesktopLinkHash');
+    RegDeleteValue(HKCU,'Software\Sheet Forge\Installer','MenuLinkHash');
   end;
 end;
 
