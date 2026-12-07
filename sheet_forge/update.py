@@ -1,6 +1,7 @@
 """Separate offline update path. Never receives workbook, schema or source paths."""
 from __future__ import annotations
 import ctypes
+import base64
 import hashlib
 import json
 import os
@@ -131,17 +132,32 @@ def _signature(path):
     env=dict(os.environ)
     env["SHEETFORGE_UPDATE_CANDIDATE"]=str(path)
     script=r"""$ErrorActionPreference='Stop'
-$p=$env:SHEETFORGE_UPDATE_CANDIDATE
-$s=Get-AuthenticodeSignature -LiteralPath $p
-if ($s.Status -ne 'Valid' -or $null -eq $s.SignerCertificate) { exit 3 }
-$h=[Security.Cryptography.SHA256]::Create()
-try { $pin=[BitConverter]::ToString($h.ComputeHash($s.SignerCertificate.RawData)).Replace('-','').ToLowerInvariant() } finally {$h.Dispose()}
-$v=[Diagnostics.FileVersionInfo]::GetVersionInfo($p)
-@{pin=$pin;product=$v.ProductName;version=("$($v.ProductMajorPart).$($v.ProductMinorPart).$($v.ProductBuildPart)")} | ConvertTo-Json -Compress
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+try {
+  $p=$env:SHEETFORGE_UPDATE_CANDIDATE
+  $s=Get-AuthenticodeSignature -LiteralPath $p
+  if ($s.Status -ne 'Valid' -or $null -eq $s.SignerCertificate) {
+    [Console]::WriteLine("STATUS:"+$s.Status.ToString())
+    exit 3
+  }
+  $h=[Security.Cryptography.SHA256]::Create()
+  try { $pin=[BitConverter]::ToString($h.ComputeHash([byte[]]$s.SignerCertificate.RawData)).Replace('-','').ToLowerInvariant() } finally {$h.Dispose()}
+  $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($p)
+  @{pin=$pin;product=$v.ProductName;version=("{0}.{1}.{2}" -f $v.ProductMajorPart,$v.ProductMinorPart,$v.ProductBuildPart)} | ConvertTo-Json -Compress
+} catch {
+  [Console]::WriteLine("VERIFY_EXCEPTION:"+$_.Exception.GetType().Name)
+  exit 4
+}
 """
-    result=subprocess.run([str(ps),"-NoProfile","-NonInteractive","-Command",script],env=env,
-                          capture_output=True,text=True,timeout=25,creationflags=0x08000000)
-    if result.returncode: raise UpdateError("Signature invalid")
+    # Windows PowerShell's -Command argument can reinterpret embedded quotes.
+    # UTF-16LE encoded command preserves the fixed script, no input interpolation.
+    encoded=base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    result=subprocess.run([str(ps),"-NoProfile","-NonInteractive","-EncodedCommand",encoded],env=env,
+                          capture_output=True,encoding="utf-8",errors="replace",timeout=25,creationflags=0x08000000)
+    if result.returncode:
+        safe=result.stdout.strip()
+        if not re.fullmatch(r"(?:STATUS|VERIFY_EXCEPTION):[A-Za-z0-9_]+",safe): safe=""
+        raise UpdateError(f"Signature verification failed ({result.returncode}) {safe}".strip())
     return json.loads(result.stdout)
 
 def _validate(path, pin, current, verifier):
