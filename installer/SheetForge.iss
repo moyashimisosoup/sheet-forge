@@ -173,6 +173,7 @@ begin
   Drive := ExtractFileDrive(Path);
   if (Length(Drive) <> 2) or (GetDriveTypeW(AddBackslash(Drive)) <> 3) then Exit;
   if (Pos(AddBackslash(Programs), Path) <> 1) or (Length(Path) > 180) then Exit;
+  if Pos(':', Copy(Path, 3, Length(Path))) <> 0 then Exit;
   if not NoLinks(Path) then Exit;
   NewVersionDir := AddBackslash(Path) + 'versions\{#AppVersion}';
   if not NoLinks(NewVersionDir) then Exit;
@@ -206,12 +207,28 @@ begin
   Result := CheckDestination(WizardDirValue);
 end;
 
+function OwnShortcut(LinkPath, Root: String): Boolean;
+var Shell, Link: Variant; Target: String;
+begin
+  Result := False;
+  if not FileExists(LinkPath) then Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(LinkPath);
+    Target := Canonical(Link.TargetPath);
+    Result := (Pos(AddBackslash(Canonical(Root)) + 'versions\', Target) = 1) and
+      (ExtractFileName(Target) = 'sheetforge.exe');
+  except
+    Result := False;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var Existing: String;
 begin
   if (CurStep = ssInstall) and RegisteredDir(Existing) then begin
-    if not WizardIsTaskSelected('startup') then DeleteFile(ExpandConstant('{userstartup}\Sheet Forge.lnk'));
-    if not WizardIsTaskSelected('desktopicon') then DeleteFile(ExpandConstant('{userdesktop}\Sheet Forge.lnk'));
+    if (not WizardIsTaskSelected('startup')) and OwnShortcut(ExpandConstant('{userstartup}\Sheet Forge.lnk'),Existing) then DeleteFile(ExpandConstant('{userstartup}\Sheet Forge.lnk'));
+    if (not WizardIsTaskSelected('desktopicon')) and OwnShortcut(ExpandConstant('{userdesktop}\Sheet Forge.lnk'),Existing) then DeleteFile(ExpandConstant('{userdesktop}\Sheet Forge.lnk'));
   end;
 end;
 

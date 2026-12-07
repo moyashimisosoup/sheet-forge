@@ -1,0 +1,75 @@
+param([Parameter(Mandatory=$true)][string]$SetupA,[Parameter(Mandatory=$true)][string]$SetupB)
+$ErrorActionPreference='Stop'
+$SetupA=(Resolve-Path $SetupA).Path
+$SetupB=(Resolve-Path $SetupB).Path
+$key='HKCU:\Software\Sheet Forge\Installer'
+$data=Join-Path $env:LOCALAPPDATA 'Sheet Forge'
+$target=Join-Path $env:LOCALAPPDATA 'Programs\Sheet Forge CI 日本語'
+$unknown=Join-Path $env:LOCALAPPDATA 'Programs\Sheet Forge CI Occupied'
+$desktopLink=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Sheet Forge.lnk'
+$menuLink=Join-Path ([Environment]::GetFolderPath('Programs')) 'Sheet Forge\Sheet Forge.lnk'
+$startupLink=Join-Path ([Environment]::GetFolderPath('Startup')) 'Sheet Forge.lnk'
+foreach($item in @($key,$data,$target,$unknown,$desktopLink,$menuLink,$startupLink)){
+  if(Test-Path $item){throw 'Existing fixture; refusing to modify'}
+}
+function Invoke-Setup($setup,$dir,$tasks,$name,[bool]$ok){
+  $log=Join-Path $PWD "$name.log"
+  $args=@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LANG=japanese',('/DIR="'+$dir+'"'),('/TASKS="'+$tasks+'"'),('/LOG="'+$log+'"'))
+  $p=Start-Process -FilePath $setup -ArgumentList $args -PassThru
+  if(!$p.WaitForExit(120000)){$p.Kill();throw 'Setup timeout'}
+  if(($p.ExitCode -eq 0) -ne $ok){if(Test-Path $log){Get-Content $log -Tail 40};throw "Unexpected setup exit $($p.ExitCode)"}
+}
+function Smoke($exe){
+  if(!(Test-Path $exe)){throw 'Missing installed exe'}
+  $p=Start-Process -FilePath $exe -ArgumentList '--self-test' -PassThru
+  if(!$p.WaitForExit(60000)){$p.Kill();throw 'Smoke timeout'}
+  if($p.ExitCode -ne 0){throw 'Smoke failed'}
+}
+function Assert-Link($path,$exe){
+  if(!(Test-Path $path)){throw 'Missing shortcut'}
+  $lnk=(New-Object -ComObject WScript.Shell).CreateShortcut($path)
+  if($lnk.TargetPath -ne $exe){throw 'Incorrect shortcut'}
+}
+New-Item -ItemType Directory -Path (Join-Path $data 'Data'),(Join-Path $data 'Updates'),$unknown -Force | Out-Null
+$canary=Join-Path $data 'Data\fictional-preserve.txt'
+$inbox=Join-Path $data 'Updates\fixture.txt'
+$outside=Join-Path $unknown 'untouched.txt'
+Set-Content $canary 'SYNTHETIC-DATA'
+Set-Content $inbox 'SYNTHETIC-INBOX'
+Set-Content $outside 'SYNTHETIC-UNRELATED'
+$hashes=@{}
+foreach($p in @($canary,$inbox,$outside)){$hashes[$p]=(Get-FileHash -LiteralPath $p).Hash}
+Invoke-Setup $SetupA $unknown 'desktopicon' 'reject-occupied' $false
+Invoke-Setup $SetupA $data 'desktopicon' 'reject-data' $false
+Invoke-Setup $SetupA $target 'desktopicon,startup' 'initial' $true
+$a=Join-Path $target 'versions\0.1.0\SheetForge.exe'
+$b=Join-Path $target 'versions\0.1.1\SheetForge.exe'
+Smoke $a
+if((Get-ItemProperty $key).Version -ne '0.1.0'){throw 'Initial registration incorrect'}
+Assert-Link $menuLink $a
+Assert-Link $desktopLink $a
+Assert-Link $startupLink $a
+$oldHash=(Get-FileHash $a).Hash
+$junction=Join-Path $target 'unsafe-link'
+New-Item -ItemType Junction -Path $junction -Target $unknown | Out-Null
+Invoke-Setup $SetupB $target 'desktopicon' 'reject-junction' $false
+[IO.Directory]::Delete($junction)
+Invoke-Setup $SetupA $target 'desktopicon' 'reject-same' $false
+Invoke-Setup $SetupB $target 'desktopicon' 'upgrade' $true
+Smoke $b
+if((Get-ItemProperty $key).Version -ne '0.1.1'){throw 'Upgrade registration incorrect'}
+Assert-Link $menuLink $b
+Assert-Link $desktopLink $b
+if(Test-Path $startupLink){throw 'Deselected startup link remains'}
+if((Get-FileHash $a).Hash -ne $oldHash){throw 'Old version changed'}
+Smoke $a
+Invoke-Setup $SetupA $target 'desktopicon' 'reject-downgrade' $false
+$uninstaller=Get-ChildItem $target -Filter 'unins*.exe' | Select-Object -First 1
+if(!$uninstaller){throw 'No uninstaller'}
+$p=Start-Process -FilePath $uninstaller.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru
+if(!$p.WaitForExit(120000)){$p.Kill();throw 'Uninstall timeout'}
+if($p.ExitCode -ne 0){throw 'Uninstall failed'}
+foreach($item in @($a,$b,$desktopLink,$menuLink,$startupLink)){if(Test-Path $item){throw 'Installed file/link remains'}}
+if(Test-Path $key){if((Get-ItemProperty $key).InstallDir){throw 'Registration remains'}}
+foreach($p in $hashes.Keys){if((Get-FileHash -LiteralPath $p).Hash -ne $hashes[$p]){throw 'Canary changed'}}
+Write-Host 'Initial installation, newer-version upgrade, old version preservation, downgrade rejection, uninstall and canary preservation passed.'
