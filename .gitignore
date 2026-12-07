@@ -1,0 +1,26 @@
+# Never commit actual workbooks, exports or local data
+*.xlsx
+*.xlsm
+*.xls
+*.xlsb
+*.csv
+*.tsv
+*.ods
+*.zip
+*.tmp
+*.log
+.env
+.env.*
+__pycache__/
+.venv/
+bin/
+obj/
+dist/
+build/
+input/
+output/
+local/
+private/
+scratch/
+*.dmp
+# Synthetic fixtures must be generated from source, not copied from real workbooks.
