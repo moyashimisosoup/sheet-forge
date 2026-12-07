@@ -6,12 +6,13 @@ import unicodedata
 from dataclasses import dataclass, field
 from collections import Counter
 from pathlib import Path
+from .core import _check_zip
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import range_boundaries
 from .core import (ForgeError, MAX_ARCHIVE, MAX_ROWS, MAX_COLS, MAX_CELLS,
-                   MAX_SHEETS, SAFE_FORMATS, KINDS, _check_zip, _kind, _value)
+                   MAX_SHEETS, SAFE_FORMATS, KINDS, _kind, _value)
 
 # Pattern symbols: D decimal, U uppercase, L lowercase. Only separators are retained.
 PATTERN = re.compile(r"[DUL._/-]{1,32}\Z")
@@ -202,7 +203,7 @@ def load_project(path: Path, selections: dict[int,str] | None = None) -> Project
             wb.close()
 
 def build(project: Project, rows: int, rules: dict[tuple[int,int],Rule] | None = None,
-          approved_sheets: set[int] | None = None) -> tuple[bytes,dict]:
+          approved_sheets: set[int] | None = None, *, preserve_coordinates: bool = False) -> tuple[bytes,dict]:
     """Fresh workbook, explicit approvals only. No source data values copied."""
     if type(rows) is not int or not 0<=rows<=1000:
         raise ForgeError("Synthetic row limit")
@@ -210,7 +211,7 @@ def build(project: Project, rows: int, rules: dict[tuple[int,int],Rule] | None =
     keys = {(r.sheet,f.column) for r in project.regions for f in r.fields}
     if not set(rules)<=keys or not approved_sheets<={r.sheet for r in project.regions}:
         raise ForgeError("Unknown rule or sheet")
-    if sum(len(r.fields)*(rows+1) for r in project.regions)>MAX_CELLS:
+    if sum((r.right*(r.top+rows) if preserve_coordinates else len(r.fields)*(rows+1)) for r in project.regions)>MAX_CELLS or any(r.top+rows>MAX_ROWS for r in project.regions):
         raise ForgeError("Output cell limit")
     allowed = KINDS|{"blank","remove"}
     wb = Workbook()
@@ -228,6 +229,8 @@ def build(project: Project, rows: int, rules: dict[tuple[int,int],Rule] | None =
                 raise ForgeError("Duplicate output sheet title")
             ws = wb.create_sheet(title)
             outcol = 0
+            header_row = r.top if preserve_coordinates else 1
+            kept = 0
             for f in r.fields:
                 rule = rules.get((r.sheet,f.column),Rule(f.kind,f.pattern))
                 if rule.kind not in allowed or (rule.pattern and rule.kind!="id") or (rule.link and rule.kind!="id"):
@@ -240,11 +243,12 @@ def build(project: Project, rows: int, rules: dict[tuple[int,int],Rule] | None =
                     if rule.link in links and links[rule.link]!=pat:
                         raise ForgeError("Inconsistent linked ID pattern")
                     links[rule.link]=pat
-                outcol += 1
+                kept += 1
+                outcol = f.column if preserve_coordinates else outcol+1
                 label = f.label if rule.approved_label and f.label else f"Field_{outcol:03d}"
                 if rule.approved_label:
                     approved.update(_tokens(label))
-                cell = _literal(ws,1,outcol,label)
+                cell = _literal(ws,header_row,outcol,label)
                 cell.font = Font(bold=True,color="FFFFFF")
                 cell.fill = PatternFill("solid",fgColor="444444")
                 cell.alignment = Alignment(vertical="center")
@@ -253,11 +257,11 @@ def build(project: Project, rows: int, rules: dict[tuple[int,int],Rule] | None =
                     if rule.kind=="blank":
                         continue
                     v = pattern_value(rule.pattern or ("UUUU-DDDDDD" if rule.link else "UUUU-DDDDDD"),n) if rule.kind=="id" else _value(rule.kind,n)
-                    cell = _literal(ws,n+1,outcol,v)
+                    cell = _literal(ws,header_row+n,outcol,v)
                     cell.number_format = "yyyy-mm-dd" if rule.kind=="date" else f.fmt
-            if not outcol:
+            if not kept:
                 raise ForgeError("All columns removed")
-            ws.freeze_panes="A2"
+            ws.freeze_panes=f"A{header_row+1}"
             expected.append((title,outcol))
         out = io.BytesIO()
         wb.save(out)
@@ -283,7 +287,7 @@ def build(project: Project, rows: int, rules: dict[tuple[int,int],Rule] | None =
                 raise ForgeError("Unexpected output content")
     finally:
         check.close()
-    return raw,{"status":"review_required","sheets":len(expected),"requested_rows":rows,
+    return raw,{"status":"review_required","sheets":len(expected),"requested_rows":rows,"preserve_coordinates":preserve_coordinates,
                 "checks":["fresh_workbook","zip_allowlist","reopened","normalized_exact_text_collision"],
                 "limitations":["not anonymous by guarantee","short values and indirect identifiers not audited",
                                "user review mandatory","synthetic fixtures only"]}

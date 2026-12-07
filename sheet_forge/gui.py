@@ -5,11 +5,11 @@ import json
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
+from sheet_forge.core import save_candidate, KINDS
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 from sheet_forge.studio import load_project, build, Rule
-from sheet_forge.core import save_candidate, KINDS
-
+ 
 KINDS_JA = {"name":"氏名","kana":"フリガナ","email":"メール","phone":"電話",
 "address":"住所","id":"ID","category":"選択肢","date":"日付","number":"数値",
 "bool":"真偽値","text":"自由記述","blank":"空欄化","remove":"除外"}
@@ -45,6 +45,8 @@ class StudioApp:
         self.rows=tk.StringVar(value="10")
         ttk.Spinbox(tools,from_=0,to=1000,textvariable=self.rows,width=7).pack(side="left")
         self.rows.trace_add("write",lambda *_:self.invalidate())
+        self.coordinates=tk.BooleanVar(value=True)
+        ttk.Checkbutton(tools,text="セル位置を維持",variable=self.coordinates,command=self.invalidate).pack(side="left",padx=8)
         ttk.Button(tools,text="生成プレビュー",command=self.preview).pack(side="right")
         self.save_btn=ttk.Button(tools,text="候補を保存",command=self.save,state="disabled")
         self.save_btn.pack(side="right",padx=6)
@@ -114,6 +116,9 @@ class StudioApp:
     def open(self):
         p=filedialog.askopenfilename(filetypes=[("Excel workbook","*.xlsx")])
         if not p: return
+        self.open_project(Path(p))
+
+    def open_project(self,p):
         self.reset()
         try:
             candidate=load_project(Path(p))
@@ -157,6 +162,8 @@ class StudioApp:
             return
         self.rules[(self.active.sheet,col)]=Rule(k,self.pattern.get().strip() if k=="id" else "",self.keep.get(),self.link.get().strip() if k=="id" else "")
         self.invalidate(); self.choose_sheet()
+        if self.table.exists(str(col)):
+            self.table.selection_set(str(col)); self.table.see(str(col)); self.choose_field()
         self.status.set("規則を適用しました。")
 
     def sheet_approval(self):
@@ -181,13 +188,14 @@ class StudioApp:
         if not self.project: return
         self.invalidate()
         try:
-            raw,report=build(self.project,int(self.rows.get()),self.rules,self.approved_sheets)
+            raw,report=build(self.project,int(self.rows.get()),self.rules,self.approved_sheets,preserve_coordinates=self.coordinates.get())
             w=load_workbook(io.BytesIO(raw),read_only=True,data_only=False)
             try:
                 chunks=[]
-                for s in w.worksheets:
+                for s,r in zip(w.worksheets,self.project.regions):
                     chunks.append("["+s.title+"]")
-                    for row in s.iter_rows(max_row=min(11,s.max_row),values_only=True):
+                    first=r.top if self.coordinates.get() else 1
+                    for row in s.iter_rows(min_row=first,max_row=min(first+10,s.max_row),values_only=True):
                         chunks.append("\t".join("" if v is None else str(v) for v in row))
                     chunks.append("")
             finally: w.close()

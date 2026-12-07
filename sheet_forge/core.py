@@ -17,6 +17,7 @@ from pathlib import Path
 from defusedxml.ElementTree import fromstring
 
 os.environ["OPENPYXL_LXML"] = "False"
+os.environ["OPENPYXL_DEFUSEDXML"] = "True"
 from openpyxl import Workbook, load_workbook
 from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
 
@@ -46,6 +47,7 @@ def _check_zip(raw: bytes, *, output: bool = False) -> None:
         names = set()
         cell_count = 0
         sheet_count = 0
+        merged_area = 0
         for i in infos:
             n = i.filename
             if (n in names or n.startswith(("/", "\\")) or "\\" in n
@@ -73,7 +75,9 @@ def _check_zip(raw: bytes, *, output: bool = False) -> None:
                     for e in root.iter():
                         if e.tag == NS + "mergeCell":
                             lo_c, lo_r, hi_c, hi_r = range_boundaries(e.attrib["ref"])
-                            if hi_r > MAX_ROWS or hi_c > MAX_COLS or (hi_r-lo_r+1)*(hi_c-lo_c+1)>1000:
+                            area = (hi_r-lo_r+1)*(hi_c-lo_c+1)
+                            merged_area += area
+                            if hi_r > MAX_ROWS or hi_c > MAX_COLS or area>1000 or merged_area>MAX_CELLS:
                                 raise ForgeError("Merge range limit")
                         if e.tag == NS + "c":
                             cell_count += 1

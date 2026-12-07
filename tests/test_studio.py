@@ -65,3 +65,14 @@ class StudioTests(unittest.TestCase):
         w=load_workbook(io.BytesIO(raw))
         self.assertEqual(w.active["A1"].data_type,"s")
         w.close()
+
+    def test_coordinates(self):
+        p=load_project(self.p,{1:"B3:C5"})
+        raw,report=build(p,3,preserve_coordinates=True)
+        w=load_workbook(io.BytesIO(raw))
+        self.assertIsNone(w.active["A1"].value)
+        self.assertEqual(w.active["B3"].value,"Field_002")
+        self.assertEqual(w.active["B4"].value,"AA-0000")
+        self.assertEqual(w.active.max_row,6)
+        self.assertTrue(report["preserve_coordinates"])
+        w.close()
