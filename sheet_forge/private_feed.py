@@ -12,7 +12,7 @@ import hashlib
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from .update import UpdateError, version_tuple, LIMIT, _safe_local, inbox
+from .update import UpdateError, version_tuple, LIMIT, _safe_local, inbox, high_water
 from .version import VERSION, CHANNEL
 
 REPO = "moyashimisosoup/sheet-forge"
@@ -83,7 +83,8 @@ def asset(tag, data, current=VERSION):
         raise UpdateError("Missing asset digest or invalid size")
     return Candidate(tag,v,name,size,digest[7:])
 
-def check(current=VERSION):
+def check(current=None):
+    current=high_water() if current is None else current
     if CHANNEL!="evaluation": raise UpdateError("Unsupported channel")
     folder=inbox()
     releases=json.loads(_run(["release","list","--repo",REPO,"--limit","30","--json","tagName,isDraft,isPrerelease"],folder))

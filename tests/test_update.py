@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from sheet_forge.update import discover,version_tuple,_validate,UpdateError
+from sheet_forge.update import discover,version_tuple,_validate,UpdateError,high_water
 
 class UpdateTests(unittest.TestCase):
     def test_local_newer_only(self):
@@ -25,3 +25,8 @@ class UpdateTests(unittest.TestCase):
         for x in ["1.2","01.2.3","1.2.3-preview","1.2.3.4","-1.2.3"]:
             with self.assertRaises(UpdateError): version_tuple(x)
         self.assertEqual(version_tuple("1.2.3"),(1,2,3))
+
+    def test_high_water(self):
+        self.assertEqual(high_water('0.1.1',102),'0.1.2')
+        self.assertEqual(high_water('0.1.3',102),'0.1.3')
+        self.assertEqual(high_water('0.1.3',-1),'0.1.3')

@@ -27,6 +27,21 @@ def version_tuple(s):
         raise UpdateError("Invalid version")
     return tuple(map(int,s.split(".")))
 
+def high_water(current=VERSION, rank=None):
+    """Do not reoffer a failed/rolled-back version at or below the installed rank."""
+    v=version_tuple(current)
+    if rank is None and os.name=="nt":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,KEY) as k:
+                rank=winreg.QueryValueEx(k,"VersionRank")[0]
+        except OSError:
+            rank=None
+    if type(rank) is int and 0<=rank<=999999:
+        r=(rank//10000,(rank//100)%100,rank%100)
+        v=max(v,r)
+    return ".".join(map(str,v))
+
 def _safe_local(p: Path):
     if not p.is_absolute() or str(p).startswith(("\\\\","//")):
         raise UpdateError("Local path required")
@@ -87,8 +102,9 @@ def set_auto(value):
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER,PREF_KEY) as k:
         winreg.SetValueEx(k,"AutoCheckLocal",0,winreg.REG_DWORD,int(bool(value)))
 
-def discover(folder: Path, current=VERSION):
+def discover(folder: Path, current=None):
     """Bounded local directory scan, no network or credentials."""
+    current=high_water() if current is None else current
     _safe_local(folder)
     if not folder.is_dir(): return None
     latest=None
@@ -159,7 +175,7 @@ def stage(path: Path):
                 if size>LIMIT: raise UpdateError("Update size limit")
                 out.write(chunk)
         if not size: raise UpdateError("Empty update")
-        _validate(dest,TRUSTED_SIGNER_SHA256,VERSION,_signature)
+        _validate(dest,TRUSTED_SIGNER_SHA256,high_water(),_signature)
         return dest
     except Exception:
         dest.unlink(missing_ok=True)
@@ -171,7 +187,7 @@ def launch_staged(path):
     root=inbox()
     if path.parent.parent.resolve()!=root.resolve() or not path.parent.name.startswith("stage-"):
         raise UpdateError("Invalid staging")
-    _validate(path,TRUSTED_SIGNER_SHA256,VERSION,_signature)
+    _validate(path,TRUSTED_SIGNER_SHA256,high_water(),_signature)
     # Normal Inno installer: user sees setup; no silent install or elevation.
     subprocess.Popen([str(path),"/LANG=japanese"],cwd=str(path.parent),shell=False)
 
@@ -179,14 +195,14 @@ class AppMutex:
     def __enter__(self):
         self.handle=None
         if os.name=="nt":
-            k=ctypes.windll.kernel32
+            k=ctypes.WinDLL("kernel32",use_last_error=True)
             k.CreateMutexW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_wchar_p]
             k.CreateMutexW.restype=ctypes.c_void_p
             k.CloseHandle.argtypes=[ctypes.c_void_p]
             k.ReleaseMutex.argtypes=[ctypes.c_void_p]
             h=k.CreateMutexW(None,True,MUTEX)
             if not h: raise UpdateError("Mutex unavailable")
-            if k.GetLastError()==183:
+            if ctypes.get_last_error()==183:
                 k.CloseHandle(h)
                 raise UpdateError("Already running")
             self.handle=h
