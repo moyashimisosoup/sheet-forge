@@ -74,6 +74,10 @@ $outside=Join-Path $unknown 'untouched.txt'
 Set-Content $canary 'SYNTHETIC-DATA'
 Set-Content $inbox 'SYNTHETIC-INBOX'
 Set-Content $outside 'SYNTHETIC-UNRELATED'
+if($env:SHEET_FORGE_CI_TEST_PIN){
+  python -m installer.verify_signed_update "$SetupB"
+  if($LASTEXITCODE -ne 0){throw 'Signed updater verification failed'}
+}
 $hashes=@{}
 foreach($p in @($canary,$inbox,$outside)){$hashes[$p]=(Get-FileHash -LiteralPath $p).Hash}
 Invoke-Setup $SetupA $unknown 'desktopicon' 'reject-occupied' $false
@@ -110,11 +114,16 @@ Set-ItemProperty $key PendingVersion '0.1.3'
 $p=Start-Process -FilePath $launcher -ArgumentList '--activate' -Wait -PassThru
 if($p.ExitCode -eq 0 -or (Get-ItemProperty $key).Version -ne '0.1.2'){throw 'Failed activation changed active version'}
 Remove-ItemProperty $key PendingVersion
-# Simulate unavailable active executable; launcher must restore predecessor.
+# Repair from a missing active EXE. No unattended modal GUI.
 Rename-Item -LiteralPath $b -NewName 'SheetForge.disabled'
-# Launch normal app via launcher; close the message/GUI using a separate synthetic-only
-# pointer test below rather than unattended modal interaction.
-Rename-Item -LiteralPath (Join-Path (Split-Path $b) 'SheetForge.disabled') -NewName 'SheetForge.exe'
+try {
+  $p=Start-Process -FilePath $launcher -ArgumentList '--repair' -Wait -PassThru
+  if($p.ExitCode -ne 0 -or (Get-ItemProperty $key).Version -ne '0.1.1'){throw 'Previous-version recovery failed'}
+  Smoke $launcher
+  if((Get-ItemProperty $key).VersionRank -ne 102){throw 'High water version rank lost'}
+} finally {
+  Rename-Item -LiteralPath (Join-Path (Split-Path $b) 'SheetForge.disabled') -NewName 'SheetForge.exe'
+}
 $uninstaller=Get-ChildItem $target -Filter 'unins*.exe' | Select-Object -First 1
 if(!$uninstaller){throw 'No uninstaller'}
 $p=Start-Process -FilePath $uninstaller.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru

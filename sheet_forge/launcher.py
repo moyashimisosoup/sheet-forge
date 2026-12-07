@@ -92,8 +92,8 @@ def start(root, version):
     except (ValueError,OSError):return "failed"
     # v0.1.0 predecessor predates readiness protocol.
     if tuple(map(int,version.split(".")))<(0,1,1):
-        subprocess.Popen([str(p)],cwd=str(p.parent))
-        return "legacy"
+        try: subprocess.Popen([str(p)],cwd=str(p.parent)); return "legacy"
+        except OSError: return "failed"
     k=kernel(); name="Local\\SheetForge.Ready."+uuid.uuid4().hex
     h=k.CreateEventW(None,True,False,name)
     if not h: raise RuntimeError("Ready event unavailable")
@@ -130,6 +130,16 @@ def main():
             write_state(PreviousVersion=changes["PreviousVersion"])
             write_state(Version=changes["Version"])
             write_state(PendingVersion="")
+            return 0
+        if "--repair" in sys.argv:
+            current=state.get("Version")
+            old=state.get("PreviousVersion")
+            if probe(root,current):
+                return 0
+            if not valid(old) or old==current or not probe(root,old):
+                return 1
+            write_state(Version=old)
+            write_state(PreviousVersion="")
             return 0
         if "--self-test" in sys.argv:
             return subprocess.run([str(exe_for(root,state["Version"])),"--self-test"],cwd=str(root),timeout=60).returncode
