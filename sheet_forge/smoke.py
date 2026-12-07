@@ -1,5 +1,6 @@
 """Packaged GUI smoke test, synthetic input only; no external services."""
 import tempfile
+from unittest.mock import patch
 from pathlib import Path
 import tkinter as tk
 from sheet_forge.gui import StudioApp
@@ -18,11 +19,13 @@ def run():
         root.withdraw()
         try:
             app=StudioApp(root)
-            app.open_project(p)
+            with patch('sheet_forge.gui.messagebox.showerror',side_effect=RuntimeError('GUI error')):
+                app.open_project(p)
             if not app.project:
                 raise RuntimeError("Load failed")
             app.rows.set("3")
-            app.preview()
+            with patch('sheet_forge.gui.messagebox.showerror',side_effect=RuntimeError('GUI error')):
+                app.preview()
             if app.candidate is None or app.report["status"]!="review_required":
                 raise RuntimeError("Preview failed")
             if str(app.save_btn.cget("state"))!="disabled":

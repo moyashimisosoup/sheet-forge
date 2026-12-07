@@ -2,7 +2,8 @@
 import argparse
 import json
 from pathlib import Path
-from .core import inspect, generate, save_candidate
+from .core import save_candidate
+from .studio import load_project, build
 
 def main():
     p = argparse.ArgumentParser(description="Sheet Forge prototype (synthetic fixtures only)")
@@ -15,11 +16,12 @@ def main():
     g.add_argument("--rows", type=int, default=10)
     args = p.parse_args()
     try:
-        schema = inspect(args.source)
+        project = load_project(args.source)
         if args.cmd == "inspect":
-            print(json.dumps(schema.public_dict(), ensure_ascii=True, indent=2))
+            print(json.dumps(project.schema(), ensure_ascii=True, indent=2))
         else:
-            save_candidate(generate(schema,args.rows),args.destination)
+            raw, _ = build(project,args.rows,preserve_coordinates=True)
+            save_candidate(raw,args.destination)
             print("Candidate saved. Human review required. Not approved for real data.")
         return 0
     except Exception:

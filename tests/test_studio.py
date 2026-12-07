@@ -76,3 +76,31 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(w.active.max_row,6)
         self.assertTrue(report["preserve_coordinates"])
         w.close()
+
+    def test_value_inference_and_literal_format(self):
+        p=self.p.parent/"inference.xlsx"
+        from openpyxl.styles import Font,Alignment,Border,Side
+        w=Workbook()
+        s=w.active
+        s.append(["項目A","項目B","項目C"])
+        s.append(["hidden@example.invalid","012-3456-7890","ZX-0123"])
+        s["A1"].font=Font(bold=True,name="SyntheticFontCanary")
+        s["A1"].alignment=Alignment(horizontal="center")
+        s["A1"].border=Border(bottom=Side(style="thin"))
+        w.save(p);w.close()
+        project=load_project(p)
+        self.assertEqual([f.kind for f in project.regions[0].fields],["email","phone","id"])
+        raw,_=build(project,2)
+        w=load_workbook(io.BytesIO(raw))
+        self.assertTrue(w.active["A1"].font.bold)
+        self.assertEqual(w.active["A1"].alignment.horizontal,"center")
+        self.assertIsNotNone(w.active["A1"].border.bottom.style)
+        self.assertNotEqual(w.active["A1"].font.name,"SyntheticFontCanary")
+        w.close()
+
+    def test_network_api_not_called_in_core(self):
+        from unittest.mock import patch
+        with patch("socket.socket",side_effect=AssertionError("unexpected socket")),patch("socket.create_connection",side_effect=AssertionError("unexpected connection")):
+            p=load_project(self.p)
+            raw,_=build(p,2)
+            self.assertTrue(raw)

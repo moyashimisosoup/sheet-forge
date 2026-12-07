@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 from .core import _check_zip
 from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import range_boundaries
 from .core import (ForgeError, MAX_ARCHIVE, MAX_ROWS, MAX_COLS, MAX_CELLS,
@@ -58,6 +58,22 @@ def _literal(ws, row, col, value):
         cell.data_type = "s"
     return cell
 
+def _classify(label, cells):
+    kind = _kind(label,cells)
+    if kind != "text":
+        return kind
+    vals = [c.value for c in cells if c.value is not None and c.data_type!="f"]
+    if vals and all(isinstance(v,str) for v in vals):
+        if all(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+",v) for v in vals):
+            return "email"
+        if all(re.fullmatch(r"0[0-9]{1,4}-[0-9]{1,4}-[0-9]{4}",v) for v in vals):
+            return "phone"
+        if all(re.search(r"(?:都|道|府|県).*(?:市|区|町|村)",v) for v in vals):
+            return "address"
+        if infer_pattern(vals) and all(any(c.isdigit() for c in v) for v in vals):
+            return "id"
+    return kind
+
 def _safe_format(fmt):
     return fmt if fmt in SAFE_FORMATS or re.fullmatch(r"0{2,12}", fmt or "") else "General"
 
@@ -69,6 +85,11 @@ class Field:
     pattern: str
     width: int
     label: str = field(repr=False)
+    bold: bool = False
+    align: str = "general"
+    border: bool = False
+    data_bold: bool = False
+    data_align: str = "general"
 
 @dataclass(frozen=True)
 class Region:
@@ -160,13 +181,20 @@ def load_project(path: Path, selections: dict[int,str] | None = None) -> Project
                     vals = [ws.cell(j,c) for j in range(t+1,b+1)
                             if not (ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden)]
                     label = h.value if isinstance(h.value,str) and h.data_type!="f" else ""
-                    kind = _kind(label, vals)
+                    kind = _classify(label, vals)
                     data = [x.value for x in vals if x.value is not None and x.data_type!="f"]
                     pattern = infer_pattern(data) if kind=="id" else ""
                     fmt = next((_safe_format(x.number_format) for x in vals if x.value is not None and x.data_type!="f"),"General")
                     dim = ws.column_dimensions.get(get_column_letter(c))
                     width = max(8,min(40,round(dim.width))) if dim and dim.width else 15
-                    fields.append(Field(c,kind,fmt,pattern,width,label))
+                    sample = next((x for x in vals if x.value is not None),None)
+                    def align(cell):
+                        a=cell.alignment.horizontal if cell is not None else None
+                        return a if a in {"left","center","right","general"} else "general"
+                    edges = (h.border.left,h.border.right,h.border.top,h.border.bottom)
+                    border = any(e is not None and e.style in {"thin","medium","thick","dotted","dashed","double"} for e in edges)
+                    fields.append(Field(c,kind,fmt,pattern,width,label,bool(h.font.bold),align(h),border,
+                                        bool(sample.font.bold) if sample else False,align(sample)))
                     if label:
                         approved_header_positions.add((t,c))
                         headings.update(_tokens(label))
@@ -249,9 +277,12 @@ def build(project: Project, rows: int, rules: dict[tuple[int,int],Rule] | None =
                 if rule.approved_label:
                     approved.update(_tokens(label))
                 cell = _literal(ws,header_row,outcol,label)
-                cell.font = Font(bold=True,color="FFFFFF")
+                cell.font = Font(bold=f.bold,color="FFFFFF")
                 cell.fill = PatternFill("solid",fgColor="444444")
-                cell.alignment = Alignment(vertical="center")
+                cell.alignment = Alignment(vertical="center",horizontal=f.align)
+                if f.border:
+                    side=Side(style="thin",color="A0A0A0")
+                    cell.border=Border(left=side,right=side,top=side,bottom=side)
                 ws.column_dimensions[get_column_letter(outcol)].width=f.width
                 for n in range(1,rows+1):
                     if rule.kind=="blank":
@@ -259,6 +290,8 @@ def build(project: Project, rows: int, rules: dict[tuple[int,int],Rule] | None =
                     v = pattern_value(rule.pattern or ("UUUU-DDDDDD" if rule.link else "UUUU-DDDDDD"),n) if rule.kind=="id" else _value(rule.kind,n)
                     cell = _literal(ws,header_row+n,outcol,v)
                     cell.number_format = "yyyy-mm-dd" if rule.kind=="date" else f.fmt
+                    cell.font=Font(bold=f.data_bold)
+                    cell.alignment=Alignment(horizontal=f.data_align)
             if not kept:
                 raise ForgeError("All columns removed")
             ws.freeze_panes=f"A{header_row+1}"

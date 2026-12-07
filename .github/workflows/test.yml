@@ -1,7 +1,7 @@
 name: Synthetic workbook tests
 on:
   push:
-    branches: [main, 'feature/**']
+    branches: [main]
   pull_request:
 permissions:
   contents: read
