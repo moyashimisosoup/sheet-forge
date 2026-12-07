@@ -18,7 +18,7 @@ from defusedxml.ElementTree import fromstring
 
 os.environ["OPENPYXL_LXML"] = "False"
 from openpyxl import Workbook, load_workbook
-from openpyxl.utils.cell import coordinate_to_tuple
+from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
 
 MAX_ARCHIVE = 16 * 1024 * 1024
 MAX_EXPANDED = 48 * 1024 * 1024
@@ -64,11 +64,17 @@ def _check_zip(raw: bytes, *, output: bool = False) -> None:
                 if output and n.endswith(".rels"):
                     if any(e.get("TargetMode", "").lower() == "external" for e in root):
                         raise ForgeError("External output relation")
-                if SHEET_XML.fullmatch(n):
+                if root.tag == NS + "worksheet":
+                    if not SHEET_XML.fullmatch(n):
+                        raise ForgeError("Nonstandard worksheet path")
                     sheet_count += 1
                     if sheet_count > MAX_SHEETS:
                         raise ForgeError("Sheet limit")
                     for e in root.iter():
+                        if e.tag == NS + "mergeCell":
+                            lo_c, lo_r, hi_c, hi_r = range_boundaries(e.attrib["ref"])
+                            if hi_r > MAX_ROWS or hi_c > MAX_COLS or (hi_r-lo_r+1)*(hi_c-lo_c+1)>1000:
+                                raise ForgeError("Merge range limit")
                         if e.tag == NS + "c":
                             cell_count += 1
                             r, c = coordinate_to_tuple(e.attrib["r"])
@@ -137,6 +143,8 @@ def inspect(path: Path) -> Schema:
             for ws in wb.worksheets:
                 if ws.sheet_state != "visible":
                     continue
+                if ws.merged_cells.ranges:
+                    raise ForgeError("Merged layout not supported yet")
                 if ws.max_row > MAX_ROWS or ws.max_column > MAX_COLS or ws.max_row * ws.max_column > MAX_CELLS:
                     raise ForgeError("Grid limit")
                 if ws.row_dimensions.get(1) is not None and ws.row_dimensions[1].hidden:
