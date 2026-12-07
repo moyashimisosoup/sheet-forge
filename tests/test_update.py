@@ -1,0 +1,27 @@
+import tempfile
+import unittest
+from pathlib import Path
+from sheet_forge.update import discover,version_tuple,_validate,UpdateError
+
+class UpdateTests(unittest.TestCase):
+    def test_local_newer_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)
+            for name in ["SheetForge-Setup-0.0.9.exe","SheetForge-Setup-0.1.0.exe","SheetForge-Setup-0.1.2.exe","Other-9.0.0.exe"]:
+                (p/name).write_bytes(b"synthetic fixture")
+            self.assertEqual(discover(p,"0.1.0").name,"SheetForge-Setup-0.1.2.exe")
+            self.assertIsNone(discover(p,"0.1.2"))
+    def test_pin_product_version(self):
+        p=Path("SheetForge-Setup-0.1.2.exe")
+        pin="a"*64
+        good=lambda _:dict(pin=pin,product="Sheet Forge",version="0.1.2")
+        _validate(p,pin,"0.1.0",good)
+        for bad in ["", "b"*64]:
+            with self.assertRaises(UpdateError): _validate(p,bad,"0.1.0",good)
+        with self.assertRaises(UpdateError): _validate(p,pin,"0.1.2",good)
+        with self.assertRaises(UpdateError): _validate(p,pin,"0.1.0",lambda _:dict(pin=pin,product="Other",version="0.1.2"))
+        with self.assertRaises(UpdateError): _validate(p,pin,"0.1.0",lambda _:dict(pin=pin,product="Sheet Forge",version="0.1.3"))
+    def test_strict_version(self):
+        for x in ["1.2","01.2.3","1.2.3-preview","1.2.3.4","-1.2.3"]:
+            with self.assertRaises(UpdateError): version_tuple(x)
+        self.assertEqual(version_tuple("1.2.3"),(1,2,3))

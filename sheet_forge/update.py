@@ -1,0 +1,184 @@
+"""Separate offline update path. Never receives workbook, schema or source paths."""
+from __future__ import annotations
+import ctypes
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from .version import VERSION, TRUSTED_SIGNER_SHA256
+
+KEY = r"Software\Sheet Forge\Installer"
+PREF_KEY = r"Software\Sheet Forge\Preferences"
+MUTEX = r"Local\SheetForge.App"
+NAME = re.compile(r"SheetForge-Setup-(\d{1,4}\.\d{1,4}\.\d{1,4})\.exe\Z",re.ASCII)
+LIMIT = 160 * 1024 * 1024
+
+class UpdateError(ValueError):
+    pass
+
+def version_tuple(s):
+    if not isinstance(s,str) or not re.fullmatch(r"(?:0|[1-9]\d{0,3})(?:\.(?:0|[1-9]\d{0,3})){2}",s,re.ASCII):
+        raise UpdateError("Invalid version")
+    return tuple(map(int,s.split(".")))
+
+def _safe_local(p: Path):
+    if not p.is_absolute() or str(p).startswith(("\\\\","//")):
+        raise UpdateError("Local path required")
+    if os.name=="nt" and ctypes.windll.kernel32.GetDriveTypeW(str(p.anchor))!=3:
+        raise UpdateError("Fixed drive required")
+    for item in [p,*p.parents]:
+        if item.exists() or item.is_symlink():
+            st=item.lstat()
+            if stat.S_ISLNK(st.st_mode) or getattr(st,"st_file_attributes",0)&0x400:
+                raise UpdateError("Reparse point rejected")
+    return p
+
+def inbox():
+    if os.name!="nt":
+        raise UpdateError("Windows only")
+    base=Path(os.environ["LOCALAPPDATA"])/"Sheet Forge"/"Updates"
+    _safe_local(base)
+    base.mkdir(parents=True,exist_ok=True)
+    return _safe_local(base)
+
+def installed():
+    if os.name!="nt" or not getattr(sys,"frozen",False):
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,KEY) as k:
+            root=Path(winreg.QueryValueEx(k,"InstallDir")[0])
+            active=winreg.QueryValueEx(k,"Version")[0]
+        expected=root/"versions"/active/"SheetForge.exe"
+        return active==VERSION and _safe_local(expected).resolve()==Path(sys.executable).resolve()
+    except Exception:
+        return False
+
+def auto_enabled():
+    if os.name!="nt": return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,PREF_KEY) as k:
+            return winreg.QueryValueEx(k,"AutoCheckLocal")[0]==1
+    except OSError:
+        return False
+
+def set_auto(value):
+    import winreg
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER,PREF_KEY) as k:
+        winreg.SetValueEx(k,"AutoCheckLocal",0,winreg.REG_DWORD,int(bool(value)))
+
+def discover(folder: Path, current=VERSION):
+    """Bounded local directory scan, no network or credentials."""
+    _safe_local(folder)
+    if not folder.is_dir(): return None
+    latest=None
+    for i,p in enumerate(folder.iterdir()):
+        if i>=200: raise UpdateError("Too many update entries")
+        m=NAME.fullmatch(p.name)
+        if not m: continue
+        try:
+            v=version_tuple(m.group(1))
+            _safe_local(p)
+            if not p.is_file() or not 0<p.stat().st_size<=LIMIT: continue
+        except (OSError,UpdateError):
+            continue
+        if v>version_tuple(current) and (latest is None or v>latest[0]):
+            latest=(v,p)
+    return latest[1] if latest else None
+
+def _signature(path):
+    """Windows trust validation. May perform OS certificate revocation checks.
+    Called only on explicit update approval while no workbook is loaded.
+    """
+    if os.name!="nt": raise UpdateError("Windows only")
+    ps=Path(os.environ["SystemRoot"])/"System32"/"WindowsPowerShell"/"v1.0"/"powershell.exe"
+    env=dict(os.environ)
+    env["SHEETFORGE_UPDATE_CANDIDATE"]=str(path)
+    script=r"""$ErrorActionPreference='Stop'
+$p=$env:SHEETFORGE_UPDATE_CANDIDATE
+$s=Get-AuthenticodeSignature -LiteralPath $p
+if ($s.Status -ne 'Valid' -or $null -eq $s.SignerCertificate) { exit 3 }
+$h=[Security.Cryptography.SHA256]::Create()
+try { $pin=[BitConverter]::ToString($h.ComputeHash($s.SignerCertificate.RawData)).Replace('-','').ToLowerInvariant() } finally {$h.Dispose()}
+$v=[Diagnostics.FileVersionInfo]::GetVersionInfo($p)
+@{pin=$pin;product=$v.ProductName;version=("$($v.ProductMajorPart).$($v.ProductMinorPart).$($v.ProductBuildPart)")} | ConvertTo-Json -Compress
+"""
+    result=subprocess.run([str(ps),"-NoProfile","-NonInteractive","-Command",script],env=env,
+                          capture_output=True,text=True,timeout=25,creationflags=0x08000000)
+    if result.returncode: raise UpdateError("Signature invalid")
+    return json.loads(result.stdout)
+
+def _validate(path, pin, current, verifier):
+    if not re.fullmatch(r"[a-f0-9]{64}",pin or ""):
+        raise UpdateError("Trusted signer not configured")
+    m=NAME.fullmatch(path.name)
+    if not m or version_tuple(m.group(1))<=version_tuple(current):
+        raise UpdateError("Not a newer supported update")
+    data=verifier(path)
+    if data.get("pin")!=pin or data.get("product")!="Sheet Forge" or data.get("version")!=m.group(1):
+        raise UpdateError("Signer, product or version mismatch")
+
+def stage(path: Path):
+    """Copy selected local candidate to app-owned staging; fail closed."""
+    if not installed(): raise UpdateError("Install first")
+    if not re.fullmatch(r"[a-f0-9]{64}",TRUSTED_SIGNER_SHA256 or ""):
+        raise UpdateError("Signed update trust not configured")
+    root=inbox()
+    _safe_local(path)
+    if path.parent.resolve()!=root.resolve() or not NAME.fullmatch(path.name):
+        raise UpdateError("Unexpected update location")
+    tmp=Path(tempfile.mkdtemp(prefix="stage-",dir=root))
+    dest=tmp/path.name
+    try:
+        with path.open("rb") as src,dest.open("xb") as out:
+            size=0
+            while True:
+                chunk=src.read(1024*1024)
+                if not chunk: break
+                size+=len(chunk)
+                if size>LIMIT: raise UpdateError("Update size limit")
+                out.write(chunk)
+        if not size: raise UpdateError("Empty update")
+        _validate(dest,TRUSTED_SIGNER_SHA256,VERSION,_signature)
+        return dest
+    except Exception:
+        dest.unlink(missing_ok=True)
+        tmp.rmdir()
+        raise
+
+def launch_staged(path):
+    _safe_local(path)
+    root=inbox()
+    if path.parent.parent.resolve()!=root.resolve() or not path.parent.name.startswith("stage-"):
+        raise UpdateError("Invalid staging")
+    _validate(path,TRUSTED_SIGNER_SHA256,VERSION,_signature)
+    # Normal Inno installer: user sees setup; no silent install or elevation.
+    subprocess.Popen([str(path)],cwd=str(path.parent),shell=False)
+
+class AppMutex:
+    def __enter__(self):
+        self.handle=None
+        if os.name=="nt":
+            k=ctypes.windll.kernel32
+            k.CreateMutexW.restype=ctypes.c_void_p
+            k.CloseHandle.argtypes=[ctypes.c_void_p]
+            k.ReleaseMutex.argtypes=[ctypes.c_void_p]
+            h=k.CreateMutexW(None,True,MUTEX)
+            if not h: raise UpdateError("Mutex unavailable")
+            if k.GetLastError()==183:
+                k.CloseHandle(h)
+                raise UpdateError("Already running")
+            self.handle=h
+        return self
+    def __exit__(self,*args):
+        if self.handle:
+            k=ctypes.windll.kernel32
+            k.ReleaseMutex(self.handle)
+            k.CloseHandle(self.handle)

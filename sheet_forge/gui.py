@@ -2,6 +2,9 @@
 from __future__ import annotations
 import io
 import json
+import threading
+import queue
+import os
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
@@ -9,6 +12,8 @@ from sheet_forge.core import save_candidate, KINDS
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 from sheet_forge.studio import load_project, build, Rule
+from sheet_forge.version import VERSION, TRUSTED_SIGNER_SHA256
+from sheet_forge import update
  
 KINDS_JA = {"name":"氏名","kana":"フリガナ","email":"メール","phone":"電話",
 "address":"住所","id":"ID","category":"選択肢","date":"日付","number":"数値",
@@ -18,7 +23,10 @@ REVERSE = {v:k for k,v in KINDS_JA.items()}
 class StudioApp:
     def __init__(self, root):
         self.root = root
-        root.title("Sheet Forge | 評価版")
+        root.title(f"Sheet Forge {VERSION} | 評価版")
+        self.pending_update=None
+        self.update_busy=False
+        self.notified_update=None
         root.geometry("1060x720")
         root.minsize(760,520)
         self.path = None
@@ -37,7 +45,14 @@ class StudioApp:
         style.configure("Heading.TLabel",font=("Segoe UI",16,"bold"))
         header=ttk.Frame(root,padding=(16,12)); header.pack(fill="x")
         ttk.Label(header,text="Sheet Forge",style="Heading.TLabel").pack(side="left")
-        ttk.Label(header,text="評価版 / 架空データ専用 / 端末内処理").pack(side="right")
+        ttk.Label(header,text=f"v{VERSION} / 評価版 / 端末内処理").pack(side="right")
+        self.auto_check=tk.BooleanVar(value=update.auto_enabled())
+        menu=tk.Menu(root); um=tk.Menu(menu,tearoff=False)
+        um.add_command(label="更新を確認（ローカル）",command=self.check_update)
+        um.add_command(label="更新フォルダーを開く",command=self.open_updates)
+        um.add_checkbutton(label="起動時・待機時に更新候補を自動確認",variable=self.auto_check,command=self.change_auto)
+        menu.add_cascade(label="更新",menu=um); root.configure(menu=menu)
+        root.after(1200,self.auto_tick)
         tools=ttk.Frame(root,padding=(16,4)); tools.pack(fill="x")
         ttk.Button(tools,text="Excelを開く",command=self.open).pack(side="left")
         ttk.Button(tools,text="リセット",command=self.reset).pack(side="left",padx=5)
@@ -90,6 +105,68 @@ class StudioApp:
         ttk.Checkbutton(result,text="出力全体を別途確認する必要があることを理解した",variable=self.review,command=self.refresh_save).pack(anchor="w",pady=5)
         self.status=tk.StringVar(value="架空のExcelで評価してください。実データは使用しないでください。")
         ttk.Label(root,textvariable=self.status,padding=(16,8),wraplength=1000).pack(fill="x")
+
+    def change_auto(self):
+        try: update.set_auto(self.auto_check.get())
+        except Exception:
+            self.auto_check.set(False)
+            messagebox.showerror("更新設定","設定を保存できません。")
+
+    def open_updates(self):
+        if self.project is not None:
+            messagebox.showinfo("更新","先に作業を保存し、リセットしてください。"); return
+        try: os.startfile(str(update.inbox()))
+        except Exception: messagebox.showerror("更新","更新フォルダーを開けません。")
+
+    def auto_tick(self):
+        if self.auto_check.get() and self.project is None and not self.update_busy:
+            try:
+                if update.installed():
+                    p=update.discover(update.inbox())
+                    if p and p.name!=self.notified_update:
+                        self.notified_update=p.name
+                        self.status.set("新しいローカル更新候補があります。更新メニューから確認してください。")
+            except Exception: pass
+        self.root.after(60000,self.auto_tick)
+
+    def check_update(self):
+        if self.project is not None or self.update_busy:
+            messagebox.showinfo("更新","先に作業を保存し、リセットしてください。"); return
+        try:
+            if not update.installed():
+                messagebox.showinfo("更新","インストール済みの現行版から使用してください。"); return
+            p=update.discover(update.inbox())
+        except Exception:
+            messagebox.showerror("更新","更新フォルダーを確認できません。"); return
+        if p is None:
+            messagebox.showinfo("更新","新しいローカル更新候補はありません。"); return
+        if not TRUSTED_SIGNER_SHA256:
+            messagebox.showwarning("更新保留","正式署名の信頼設定が未整備です。未署名の自動適用は行いません。"); return
+        if not messagebox.askyesno("更新確認","候補の署名と版を検証し、正常ならアプリを閉じてインストーラーを開始しますか？"):
+            return
+        self.update_busy=True
+        dialog=tk.Toplevel(self.root)
+        dialog.title("更新の検証"); dialog.transient(self.root); dialog.grab_set()
+        dialog.protocol("WM_DELETE_WINDOW",lambda:None)
+        ttk.Label(dialog,text="署名を確認しています…",padding=20).pack()
+        progress=ttk.Progressbar(dialog,mode="indeterminate",length=240)
+        progress.pack(padx=20,pady=12);progress.start(12)
+        result=queue.Queue()
+        def worker():
+            try: result.put((True,update.stage(p)))
+            except Exception: result.put((False,None))
+        def poll():
+            try: ok,path=result.get_nowait()
+            except queue.Empty:
+                self.root.after(100,poll);return
+            self.update_busy=False
+            progress.stop();dialog.grab_release();dialog.destroy()
+            if ok and self.project is None:
+                self.pending_update=path
+                self.root.destroy()
+            else: messagebox.showerror("更新停止","署名、配布元またはバージョンを確認できません。現在の版を維持します。")
+        threading.Thread(target=worker,daemon=True).start()
+        self.root.after(100,poll)
 
     def invalidate(self):
         self.candidate=None; self.report=None
@@ -226,8 +303,23 @@ class StudioApp:
         except Exception: messagebox.showerror("保存停止","別の保存先を選択してください。")
 
 def main():
-    root=tk.Tk()
-    StudioApp(root)
-    root.mainloop()
+    pending=None
+    try:
+        with update.AppMutex():
+            root=tk.Tk()
+            app=StudioApp(root)
+            root.mainloop()
+            pending=app.pending_update
+    except update.UpdateError:
+        root=tk.Tk();root.withdraw()
+        messagebox.showinfo("Sheet Forge","すでに起動しているか、起動ロックを取得できません。")
+        root.destroy()
+        return
+    if pending:
+        try: update.launch_staged(pending)
+        except Exception:
+            root=tk.Tk();root.withdraw()
+            messagebox.showerror("更新停止","インストーラーを開始できませんでした。現在の版を維持します。")
+            root.destroy()
 
 if __name__=="__main__": main()
