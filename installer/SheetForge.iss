@@ -4,11 +4,14 @@
 #ifndef OutputDirPath
   #error OutputDirPath is required
 #endif
+#ifndef LauncherFile
+  #error LauncherFile is required
+#endif
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.1.1"
 #endif
 #ifndef VersionRank
-  #define VersionRank "100"
+  #define VersionRank "101"
 #endif
 
 [Setup]
@@ -29,11 +32,11 @@ AllowRootDirectory=no
 AllowNetworkDrive=no
 AllowUNCPath=no
 AppendDefaultDirName=no
-AppMutex=Local\SheetForge.App
+AppMutex=Local\SheetForge.App,Local\SheetForge.Launcher
 SetupMutex=Local\SheetForge.Setup
 CloseApplications=no
 RestartApplications=no
-UninstallDisplayIcon={app}\versions\{#AppVersion}\SheetForge.exe
+UninstallDisplayIcon={app}\SheetForgeLauncher.exe
 OutputDir={#OutputDirPath}
 OutputBaseFilename=SheetForge-Setup-{#AppVersion}
 Compression=lzma2
@@ -71,20 +74,21 @@ Name: "desktopicon"; Description: "{cm:Desktop}"
 Name: "startup"; Description: "{cm:Startup}"; Flags: unchecked
 
 [Files]
+Source: "{#LauncherFile}"; DestDir: "{app}"; DestName: "SheetForgeLauncher.exe"; Flags: ignoreversion
 Source: "{#PublishDir}\*"; DestDir: "{app}\versions\{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Sheet Forge"; Filename: "{app}\versions\{#AppVersion}\SheetForge.exe"; WorkingDir: "{app}\versions\{#AppVersion}"
-Name: "{userdesktop}\Sheet Forge"; Filename: "{app}\versions\{#AppVersion}\SheetForge.exe"; Tasks: desktopicon
-Name: "{userstartup}\Sheet Forge"; Filename: "{app}\versions\{#AppVersion}\SheetForge.exe"; Tasks: startup
+Name: "{group}\Sheet Forge"; Filename: "{app}\SheetForgeLauncher.exe"; WorkingDir: "{app}"
+Name: "{userdesktop}\Sheet Forge"; Filename: "{app}\SheetForgeLauncher.exe"; Tasks: desktopicon
+Name: "{userstartup}\Sheet Forge"; Filename: "{app}\SheetForgeLauncher.exe"; Tasks: startup
 
 [Registry]
 Root: HKCU; Subkey: "Software\Sheet Forge\Installer"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"; Flags: uninsdeletevalue uninsdeletekeyifempty
-Root: HKCU; Subkey: "Software\Sheet Forge\Installer"; ValueType: string; ValueName: "Version"; ValueData: "{#AppVersion}"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Sheet Forge\Installer"; ValueType: string; ValueName: "PendingVersion"; ValueData: "{#AppVersion}"; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Sheet Forge\Installer"; ValueType: dword; ValueName: "VersionRank"; ValueData: "{#VersionRank}"; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\versions\{#AppVersion}\SheetForge.exe"; Description: "{cm:Launch}"; Flags: nowait postinstall skipifsilent runasoriginaluser unchecked
+Filename: "{app}\SheetForgeLauncher.exe"; Description: "{cm:Launch}"; Flags: nowait postinstall skipifsilent runasoriginaluser unchecked
 
 [Code]
 function GetFileAttributesW(Path: String): LongWord;
@@ -250,13 +254,16 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
-var Existing: String;
+var Existing: String; ExitCode: Integer;
 begin
   if (CurStep = ssInstall) and RegisteredDir(Existing) then begin
     if (not WizardIsTaskSelected('startup')) and OwnedLink(ExpandConstant('{userstartup}\Sheet Forge.lnk'),'StartupLinkHash') then DeleteFile(ExpandConstant('{userstartup}\Sheet Forge.lnk'));
     if (not WizardIsTaskSelected('desktopicon')) and OwnedLink(ExpandConstant('{userdesktop}\Sheet Forge.lnk'),'DesktopLinkHash') then DeleteFile(ExpandConstant('{userdesktop}\Sheet Forge.lnk'));
   end;
   if CurStep = ssPostInstall then begin
+    if not Exec(ExpandConstant('{app}\SheetForgeLauncher.exe'), '--activate', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+      RaiseException('Launcher activation could not start.');
+    if ExitCode <> 0 then RaiseException('Candidate activation failed; previous active version retained.');
     RememberLink(ExpandConstant('{userstartup}\Sheet Forge.lnk'),'StartupLinkHash',WizardIsTaskSelected('startup'));
     RememberLink(ExpandConstant('{userdesktop}\Sheet Forge.lnk'),'DesktopLinkHash',WizardIsTaskSelected('desktopicon'));
     RememberLink(ExpandConstant('{group}\Sheet Forge.lnk'),'MenuLinkHash',True);
@@ -269,6 +276,9 @@ begin
     RegDeleteValue(HKCU,'Software\Sheet Forge\Installer','StartupLinkHash');
     RegDeleteValue(HKCU,'Software\Sheet Forge\Installer','DesktopLinkHash');
     RegDeleteValue(HKCU,'Software\Sheet Forge\Installer','MenuLinkHash');
+    RegDeleteValue(HKCU,'Software\Sheet Forge\Installer','Version');
+    RegDeleteValue(HKCU,'Software\Sheet Forge\Installer','PreviousVersion');
+    RegDeleteValue(HKCU,'Software\Sheet Forge\Installer','PendingVersion');
   end;
 end;
 

@@ -60,6 +60,19 @@ def installed():
     except Exception:
         return False
 
+def online_enabled():
+    if os.name!="nt": return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,PREF_KEY) as k:
+            return winreg.QueryValueEx(k,"AutoCheckOnline")[0]==1
+    except OSError: return False
+
+def set_online(value):
+    import winreg
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER,PREF_KEY) as k:
+        winreg.SetValueEx(k,"AutoCheckOnline",0,winreg.REG_DWORD,int(bool(value)))
+
 def auto_enabled():
     if os.name!="nt": return False
     try:
@@ -160,13 +173,14 @@ def launch_staged(path):
         raise UpdateError("Invalid staging")
     _validate(path,TRUSTED_SIGNER_SHA256,VERSION,_signature)
     # Normal Inno installer: user sees setup; no silent install or elevation.
-    subprocess.Popen([str(path)],cwd=str(path.parent),shell=False)
+    subprocess.Popen([str(path),"/LANG=japanese"],cwd=str(path.parent),shell=False)
 
 class AppMutex:
     def __enter__(self):
         self.handle=None
         if os.name=="nt":
             k=ctypes.windll.kernel32
+            k.CreateMutexW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_wchar_p]
             k.CreateMutexW.restype=ctypes.c_void_p
             k.CloseHandle.argtypes=[ctypes.c_void_p]
             k.ReleaseMutex.argtypes=[ctypes.c_void_p]

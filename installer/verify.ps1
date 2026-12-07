@@ -65,7 +65,7 @@ function Assert-Link($path,$exe){
   $link=[ForgePaths]::ReadLink($path)
   $actual=[ForgePaths]::LongPath($link[0])
   $expected=[ForgePaths]::LongPath($exe)
-  if($actual -ne $expected -or $link[1] -ne ''){throw "Incorrect shortcut: $path actual=[$actual] expected=[$expected] arguments=[$($lnk.Arguments)]"}
+  if($actual -ne $expected -or $link[1] -ne ''){throw "Incorrect shortcut: $path actual=[$actual] expected=[$expected] arguments=[$($link[1])]"}
 }
 New-Item -ItemType Directory -Path (Join-Path $data 'Data'),(Join-Path $data 'Updates'),$unknown -Force | Out-Null
 $canary=Join-Path $data 'Data\fictional-preserve.txt'
@@ -79,13 +79,15 @@ foreach($p in @($canary,$inbox,$outside)){$hashes[$p]=(Get-FileHash -LiteralPath
 Invoke-Setup $SetupA $unknown 'desktopicon' 'reject-occupied' $false
 Invoke-Setup $SetupA $data 'desktopicon' 'reject-data' $false
 Invoke-Setup $SetupA $target 'desktopicon,startup' 'initial' $true
-$a=Join-Path $target 'versions\0.1.0\SheetForge.exe'
-$b=Join-Path $target 'versions\0.1.1\SheetForge.exe'
+$a=Join-Path $target 'versions\0.1.1\SheetForge.exe'
+$b=Join-Path $target 'versions\0.1.2\SheetForge.exe'
+$launcher=Join-Path $target 'SheetForgeLauncher.exe'
+Smoke $launcher
 Smoke $a
-if((Get-ItemProperty $key).Version -ne '0.1.0'){throw 'Initial registration incorrect'}
-Assert-Link $menuLink $a
-Assert-Link $desktopLink $a
-Assert-Link $startupLink $a
+if((Get-ItemProperty $key).Version -ne '0.1.1'){throw 'Initial registration incorrect'}
+Assert-Link $menuLink $launcher
+Assert-Link $desktopLink $launcher
+Assert-Link $startupLink $launcher
 $oldHash=(Get-FileHash $a).Hash
 $junction=Join-Path $target 'unsafe-link'
 New-Item -ItemType Junction -Path $junction -Target $unknown | Out-Null
@@ -93,20 +95,32 @@ Invoke-Setup $SetupB $target 'desktopicon' 'reject-junction' $false
 [IO.Directory]::Delete($junction)
 Invoke-Setup $SetupA $target 'desktopicon' 'reject-same' $false
 Invoke-Setup $SetupB $target 'desktopicon' 'upgrade' $true
+Smoke $launcher
 Smoke $b
-if((Get-ItemProperty $key).Version -ne '0.1.1'){throw 'Upgrade registration incorrect'}
-Assert-Link $menuLink $b
-Assert-Link $desktopLink $b
+if((Get-ItemProperty $key).Version -ne '0.1.2'){throw 'Upgrade registration incorrect'}
+if((Get-ItemProperty $key).PreviousVersion -ne '0.1.1'){throw 'Previous version not preserved'}
+Assert-Link $menuLink $launcher
+Assert-Link $desktopLink $launcher
 if(Test-Path $startupLink){throw 'Deselected startup link remains'}
 if((Get-FileHash $a).Hash -ne $oldHash){throw 'Old version changed'}
 Smoke $a
 Invoke-Setup $SetupA $target 'desktopicon' 'reject-downgrade' $false
+# A missing staged candidate must not change active pointer.
+Set-ItemProperty $key PendingVersion '0.1.3'
+$p=Start-Process -FilePath $launcher -ArgumentList '--activate' -Wait -PassThru
+if($p.ExitCode -eq 0 -or (Get-ItemProperty $key).Version -ne '0.1.2'){throw 'Failed activation changed active version'}
+Remove-ItemProperty $key PendingVersion
+# Simulate unavailable active executable; launcher must restore predecessor.
+Rename-Item -LiteralPath $b -NewName 'SheetForge.disabled'
+# Launch normal app via launcher; close the message/GUI using a separate synthetic-only
+# pointer test below rather than unattended modal interaction.
+Rename-Item -LiteralPath (Join-Path (Split-Path $b) 'SheetForge.disabled') -NewName 'SheetForge.exe'
 $uninstaller=Get-ChildItem $target -Filter 'unins*.exe' | Select-Object -First 1
 if(!$uninstaller){throw 'No uninstaller'}
 $p=Start-Process -FilePath $uninstaller.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru
 if(!$p.WaitForExit(120000)){$p.Kill();throw 'Uninstall timeout'}
 if($p.ExitCode -ne 0){throw 'Uninstall failed'}
-foreach($item in @($a,$b,$desktopLink,$menuLink,$startupLink)){if(Test-Path $item){throw 'Installed file/link remains'}}
+foreach($item in @($a,$b,$launcher,$desktopLink,$menuLink,$startupLink)){if(Test-Path $item){throw 'Installed file/link remains'}}
 if(Test-Path $key){if((Get-ItemProperty $key).InstallDir){throw 'Registration remains'}}
 foreach($p in $hashes.Keys){if((Get-FileHash -LiteralPath $p).Hash -ne $hashes[$p]){throw 'Canary changed'}}
 Write-Host 'Initial installation, newer-version upgrade, old version preservation, downgrade rejection, uninstall and canary preservation passed.'

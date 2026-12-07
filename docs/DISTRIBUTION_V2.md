@@ -1,0 +1,3 @@
+# 配布・更新 v0.1.1
+v0.1.0のSetup lifecycle CI 47946288931 全ジョブ成功。今回: stable launcher、pending/active/previous registry、合成起動試験後active切替、起動直後終了時に前版へ復帰（タイムアウトで生存中のプロセスは強制終了しない）、固定Private repoの評価版release確認・取得、GitHub CLI既存認証、サイズ・SHA256・署名pin・製品・版を検査。オンライン自動確認は既定OFF、明示同意後、Excel未ロード時だけ。自動適用ではなく利用者確認後にSetup起動。GH CLIはProgram Filesへの別途導入・認証が必要。PATをアプリが読まない。公開feedなし。
+署名pinは空欄でfail closed。未署名評価版は手動Setupのみ。署名済みPrivate prereleaseの作成、実認証接続、署名済みA→B適用、実機、実ネットワーク隔離、独立署名manifest、同一ユーザーによる改ざん対策は未検収。CIでSetup直接導入・更新・旧版保持・失敗候補拒否・削除保護を検証する。正式署名/公開/権限変更は別工程。実データ利用不可。

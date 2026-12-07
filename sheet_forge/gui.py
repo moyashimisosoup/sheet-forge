@@ -13,7 +13,8 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 from sheet_forge.studio import load_project, build, Rule
 from sheet_forge.version import VERSION, TRUSTED_SIGNER_SHA256
-from sheet_forge import update
+from sheet_forge import update, private_feed
+from sheet_forge.launcher import signal_ready
  
 KINDS_JA = {"name":"氏名","kana":"フリガナ","email":"メール","phone":"電話",
 "address":"住所","id":"ID","category":"選択肢","date":"日付","number":"数値",
@@ -27,6 +28,8 @@ class StudioApp:
         self.pending_update=None
         self.update_busy=False
         self.notified_update=None
+        self.online_candidate=None
+        self.online_checked=0
         root.geometry("1060x720")
         root.minsize(760,520)
         self.path = None
@@ -47,8 +50,11 @@ class StudioApp:
         ttk.Label(header,text="Sheet Forge",style="Heading.TLabel").pack(side="left")
         ttk.Label(header,text=f"v{VERSION} / 評価版 / 端末内処理").pack(side="right")
         self.auto_check=tk.BooleanVar(value=update.auto_enabled())
+        self.online_check=tk.BooleanVar(value=update.online_enabled())
         menu=tk.Menu(root); um=tk.Menu(menu,tearoff=False)
+        um.add_command(label="オンライン更新を確認",command=self.check_online)
         um.add_command(label="更新を確認（ローカル）",command=self.check_update)
+        um.add_checkbutton(label="オンライン自動確認（GitHub認証済み端末）",variable=self.online_check,command=self.change_online)
         um.add_command(label="更新フォルダーを開く",command=self.open_updates)
         um.add_checkbutton(label="起動時・待機時に更新候補を自動確認",variable=self.auto_check,command=self.change_auto)
         menu.add_cascade(label="更新",menu=um); root.configure(menu=menu)
@@ -106,6 +112,71 @@ class StudioApp:
         self.status=tk.StringVar(value="架空のExcelで評価してください。実データは使用しないでください。")
         ttk.Label(root,textvariable=self.status,padding=(16,8),wraplength=1000).pack(fill="x")
 
+    def change_online(self):
+        if self.online_check.get() and not messagebox.askyesno("更新通信","GitHub CLIの既存認証を使ってPrivate配布版を確認します。Excelを開いていない時のみ通信し、Excelの情報は送信しません。有効にしますか？"):
+            self.online_check.set(False)
+        try: update.set_online(self.online_check.get())
+        except Exception:
+            self.online_check.set(False)
+            messagebox.showerror("更新設定","設定を保存できません。")
+
+    def check_online(self, automatic=False):
+        if self.project is not None or self.update_busy:
+            if not automatic: messagebox.showinfo("更新","作業を保存し、リセットしてください。")
+            return
+        if not update.installed():
+            if not automatic: messagebox.showinfo("更新","インストール済みの現行版から使用してください。")
+            return
+        if not automatic and not self.online_check.get():
+            if not messagebox.askyesno("更新通信","GitHub CLIの既存認証を使って更新情報を取得しますか？ Excel情報は送信しません。"): return
+        self.update_busy=True
+        self.status.set("オンライン更新を確認しています…")
+        q=queue.Queue()
+        def worker():
+            try: q.put((True,private_feed.check()))
+            except Exception:q.put((False,None))
+        def poll():
+            try:ok,c=q.get_nowait()
+            except queue.Empty:
+                self.root.after(100,poll);return
+            self.update_busy=False
+            if not ok:
+                self.status.set("更新確認不可。GitHub CLIの導入・認証・通信を確認してください。")
+                return
+            self.online_candidate=c
+            if c is None:
+                self.status.set("新しい配布版はありません。");return
+            self.status.set(f"更新候補 {c.version} が見つかりました。")
+            if automatic:return
+            if not TRUSTED_SIGNER_SHA256:
+                messagebox.showwarning("更新保留","署名の信頼設定が未整備です。更新の取得・適用は保留します。");return
+            if messagebox.askyesno("更新確認",f"v{c.version} を取得し署名を確認して更新しますか？"):
+                self.download_online(c)
+        threading.Thread(target=worker,daemon=True).start()
+        self.root.after(100,poll)
+
+    def download_online(self,c):
+        if self.project is not None or self.update_busy:return
+        self.update_busy=True
+        q=queue.Queue()
+        self.status.set("更新ファイルを取得・検証しています…")
+        def worker():
+            try:q.put((True,update.stage(private_feed.download(c))))
+            except Exception:q.put((False,None))
+        def poll():
+            try:ok,p=q.get_nowait()
+            except queue.Empty:
+                self.root.after(100,poll);return
+            self.update_busy=False
+            if ok and self.project is None:
+                self.pending_update=p
+                self.root.destroy()
+            else:
+                self.status.set("更新を停止しました。現在の版を維持します。")
+                messagebox.showerror("更新停止","通信、サイズ、ハッシュまたは署名を確認できませんでした。")
+        threading.Thread(target=worker,daemon=True).start()
+        self.root.after(100,poll)
+
     def change_auto(self):
         try: update.set_auto(self.auto_check.get())
         except Exception:
@@ -127,6 +198,10 @@ class StudioApp:
                         self.notified_update=p.name
                         self.status.set("新しいローカル更新候補があります。更新メニューから確認してください。")
             except Exception: pass
+        import time
+        if self.online_check.get() and self.project is None and not self.update_busy and time.monotonic()-self.online_checked>3600:
+            self.online_checked=time.monotonic()
+            self.check_online(automatic=True)
         self.root.after(60000,self.auto_tick)
 
     def check_update(self):
@@ -191,11 +266,14 @@ class StudioApp:
         self.status.set("リセットしました。")
 
     def open(self):
+        if self.update_busy:
+            messagebox.showinfo("更新","更新処理中はExcelを開けません。"); return
         p=filedialog.askopenfilename(filetypes=[("Excel workbook","*.xlsx")])
         if not p: return
         self.open_project(Path(p))
 
     def open_project(self,p):
+        if self.update_busy:return
         self.reset()
         try:
             candidate=load_project(Path(p))
@@ -302,12 +380,14 @@ class StudioApp:
             with Path(dest).open("x",encoding="utf-8") as f: json.dump(self.project.schema(),f,ensure_ascii=False,indent=2)
         except Exception: messagebox.showerror("保存停止","別の保存先を選択してください。")
 
-def main():
+def main(ready_event=None):
     pending=None
     try:
         with update.AppMutex():
             root=tk.Tk()
             app=StudioApp(root)
+            root.protocol("WM_DELETE_WINDOW",lambda: root.destroy() if not app.update_busy else None)
+            if ready_event: root.after_idle(lambda: signal_ready(ready_event))
             root.mainloop()
             pending=app.pending_update
     except update.UpdateError:
