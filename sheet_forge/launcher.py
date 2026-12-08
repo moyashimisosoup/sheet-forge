@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 
 KEY=r"Software\Sheet Forge\Installer"
-VERSION_RE=re.compile(r"(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2}\Z")
+VERSION_RE=re.compile(r"(?:0|[1-9][0-9]?)(?:\.(?:0|[1-9][0-9]?)){2}\Z")
 EVENT_RE=re.compile(r"Local\\SheetForge\.Ready\.[a-f0-9]{32}\Z")
 
 def valid(v):
