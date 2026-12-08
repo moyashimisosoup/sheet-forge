@@ -13,6 +13,7 @@ class EvaluationFeedTests(unittest.TestCase):
         a=select_artifact(self.run,[self.asset],"0.1.8",self.now)
         self.assertIsInstance(a,Evaluation)
         self.assertEqual(a.version,"0.1.9")
+        self.assertEqual(a.size,2000)
         self.assertEqual(a.url,f"https://github.com/{REPO}/actions/runs/123/artifacts/234")
         self.assertIsNone(select_artifact(self.run,[self.asset],"0.1.9",self.now))
         with self.assertRaises(UpdateError):select_artifact(self.run,[self.asset,self.asset],"0.1.8",self.now)

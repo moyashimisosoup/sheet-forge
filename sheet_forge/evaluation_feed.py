@@ -8,7 +8,6 @@ from datetime import datetime,timezone
 import json
 import re
 import hashlib
-import os
 import shutil
 import tempfile
 import zipfile
@@ -96,7 +95,7 @@ def extract_setup(archive, candidate, dest):
         members=z.infolist()
         if len(members)!=len(expected) or {m.filename for m in members}!=expected:
             raise UpdateError("Unexpected artifact members")
-        if any(m.is_dir() or m.flag_bits&1 or m.file_size<1 or m.file_size>LIMIT or (m.external_attr>>16)&0o170000 not in (0,0o100000) for m in members):
+        if any(m.is_dir() or m.flag_bits&1 or m.file_size<1 or m.file_size>LIMIT or ((m.external_attr>>16)&0o170000) not in (0,0o100000) for m in members):
             raise UpdateError("Invalid artifact member")
         if sum(m.file_size for m in members)>LIMIT:raise UpdateError("Expanded artifact too large")
         if z.getinfo("SETUP-SHA256.txt").file_size>4096:raise UpdateError("Checksum too large")

@@ -96,11 +96,18 @@ def run():
             app.reset()
             from sheet_forge.evaluation_feed import Evaluation
             with patch("sheet_forge.gui.messagebox.askyesno",return_value=True),patch("sheet_forge.gui.webbrowser.open",return_value=True) as browser,patch("sheet_forge.gui.messagebox.showinfo"):
-                app.open_evaluation_page(Evaluation("0.1.9",123,234,"a"*64).url)
+                app.open_evaluation_page(Evaluation("0.1.9",123,234,"sha256:"+"a"*64,2000).url)
                 assert browser.call_count==1
                 app.open_project(p);app.open_evaluation_page()
                 assert browser.call_count==1
             app.reset()
+            # New in-app retrieval is explicit; no network while a workbook is open.
+            offer=Evaluation("0.1.11",123,234,"sha256:"+"a"*64,2000)
+            with patch("sheet_forge.gui.evaluation_feed.download") as retrieve:
+                app.open_project(p)
+                app.download_evaluation(offer)
+                retrieve.assert_not_called()
+                app.reset()
             p2=Path(d)/"decision.xlsx";w=Workbook();w.active.append(["合否判定"]);w.active.append(["Synthetic"]);w.save(p2);w.close()
             app.open_project(p2);assert str(app.generate_btn.cget("state"))=="disabled"
             app.mode.set("機密構造保護");app.change_mode()

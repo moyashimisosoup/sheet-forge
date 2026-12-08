@@ -405,10 +405,12 @@ class StudioApp:
                 return
             self.online_candidate=c
             if c is None:
+                self.update_btn.configure(text="↻ 更新確認")
                 self.status.set("確認範囲に新しい配布版はありません。")
                 if not automatic:messagebox.showinfo("最新版の確認",f"現在 v{VERSION}。確認範囲内に新しい配布版はありません。")
                 return
             self.status.set(f"更新候補 {c.version} が見つかりました。")
+            self.update_btn.configure(text=f"↻ v{c.version} 更新あり")
             if automatic:return
             if isinstance(c,evaluation_feed.Evaluation):
                 if messagebox.askyesno("評価版の更新",f"v{c.version} をアプリ内で取得し、配布ハッシュを確認しますか？\n\n未署名評価版のため、インストールは取得後にご自身で行います。"):
@@ -428,6 +430,7 @@ class StudioApp:
         self.update_busy=True
         q=queue.Queue()
         self.status.set("評価版を取得・検証しています…")
+        self.update_btn.configure(text="取得・検証中…",state="disabled")
         def worker():
             try:q.put((True,evaluation_feed.download(c)))
             except Exception:q.put((False,None))
@@ -436,6 +439,7 @@ class StudioApp:
             except queue.Empty:
                 self.root.after(100,poll);return
             self.update_busy=False
+            self.update_btn.configure(text="↻ 更新確認",state="normal")
             if ok and self.project is None:
                 self.status.set(f"v{c.version} の取得・ハッシュ確認完了。現在の版は変更していません。")
                 if messagebox.askyesno("取得完了","配布ハッシュを確認しました。未署名の評価版です。保存先を開き、組織の規則に従ってSetupを実行してください。\n\n保存先を開きますか？"):
