@@ -1,7 +1,8 @@
 import tempfile
+import os
 import unittest
 from pathlib import Path
-from sheet_forge.update import discover,version_tuple,_validate,UpdateError,high_water
+from sheet_forge.update import discover,version_tuple,_validate,UpdateError,high_water,AppMutex
 
 class UpdateTests(unittest.TestCase):
     def test_local_newer_only(self):
@@ -30,3 +31,10 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(high_water('0.1.1',102),'0.1.2')
         self.assertEqual(high_water('0.1.3',102),'0.1.3')
         self.assertEqual(high_water('0.1.3',-1),'0.1.3')
+
+    @unittest.skipUnless(os.name=='nt','Windows mutex')
+    def test_app_mutex_release(self):
+        with AppMutex():
+            with self.assertRaises(UpdateError):
+                with AppMutex(): pass
+        with AppMutex(): pass

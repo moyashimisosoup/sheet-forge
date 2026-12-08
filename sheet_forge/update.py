@@ -222,9 +222,10 @@ class AppMutex:
                 k.CloseHandle(h)
                 raise UpdateError("Already running")
             self.handle=h
+            self.kernel=k
         return self
     def __exit__(self,*args):
         if self.handle:
-            k=ctypes.windll.kernel32
-            k.ReleaseMutex(self.handle)
-            k.CloseHandle(self.handle)
+            self.kernel.ReleaseMutex(self.handle)
+            self.kernel.CloseHandle(self.handle)
+            self.handle=None

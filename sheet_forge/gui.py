@@ -29,7 +29,7 @@ class StudioApp:
         self.update_busy=False
         self.notified_update=None
         self.online_candidate=None
-        self.online_checked=0
+        self.online_checked=None
         root.geometry("1060x720")
         root.minsize(760,520)
         self.path = None
@@ -199,7 +199,7 @@ class StudioApp:
                         self.status.set("新しいローカル更新候補があります。更新メニューから確認してください。")
             except Exception: pass
         import time
-        if self.online_check.get() and self.project is None and not self.update_busy and time.monotonic()-self.online_checked>3600:
+        if self.online_check.get() and self.project is None and not self.update_busy and (self.online_checked is None or time.monotonic()-self.online_checked>3600):
             self.online_checked=time.monotonic()
             self.check_online(automatic=True)
         self.root.after(60000,self.auto_tick)

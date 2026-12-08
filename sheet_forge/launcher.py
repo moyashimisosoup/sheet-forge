@@ -54,10 +54,11 @@ def choose_activation(state, probe):
     if not probe(pending): raise RuntimeError("Candidate probe failed")
     return {"Version":pending,"PreviousVersion":old if valid(old) else "","PendingVersion":""}
 
-def probe(root, version):
+def probe(root, version, allow_legacy=False):
     try:
         p=exe_for(root,version)
-        r=subprocess.run([str(p),"--startup-probe",version],cwd=str(p.parent),timeout=45)
+        args=["--self-test"] if allow_legacy and tuple(map(int,version.split(".")))<(0,1,1) else ["--startup-probe",version]
+        r=subprocess.run([str(p),*args],cwd=str(p.parent),timeout=45)
         return r.returncode==0
     except (OSError,ValueError,subprocess.TimeoutExpired):
         return False
@@ -134,9 +135,9 @@ def main():
         if "--repair" in sys.argv:
             current=state.get("Version")
             old=state.get("PreviousVersion")
-            if probe(root,current):
+            if probe(root,current,allow_legacy=True):
                 return 0
-            if not valid(old) or old==current or not probe(root,old):
+            if not valid(old) or old==current or not probe(root,old,allow_legacy=True):
                 return 1
             write_state(Version=old)
             write_state(PreviousVersion="")
@@ -149,11 +150,12 @@ def main():
         result=start(root,state["Version"])
         if result=="failed" and valid(state.get("PreviousVersion")):
             old=state["PreviousVersion"]
-            if old!=state["Version"] and exe_for(root,old).is_file():
-                write_state(Version=old)
-                write_state(PreviousVersion="")
+            if old!=state["Version"] and probe(root,old,allow_legacy=True):
                 result=start(root,old)
-                ctypes.windll.user32.MessageBoxW(None,"新版の起動に失敗したため、前の版に戻しました。","Sheet Forge",0x40)
+                if result in ("ready","legacy"):
+                    write_state(Version=old)
+                    write_state(PreviousVersion="")
+                    ctypes.windll.user32.MessageBoxW(None,"新版の起動に失敗したため、前の版に戻しました。","Sheet Forge",0x40)
         if result=="failed":
             ctypes.windll.user32.MessageBoxW(None,"起動できません。インストールを確認してください。","Sheet Forge",0x10)
             return 1
