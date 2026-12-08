@@ -88,6 +88,20 @@ def _classify(label, cells):
 def _safe_format(fmt):
     return fmt if fmt in SAFE_FORMATS or re.fullmatch(r"0{2,12}", fmt or "") else "General"
 
+NUMBER_FORMATS={"General","0","0.0","0.00","0.000","#,##0","#,##0.00","0%","0.0%","0.00%"}
+DATE_FORMATS={"yyyy-mm-dd","yyyy/mm/dd","m/d","mm/dd"}
+def output_format(kind,fmt,params,numeric_id):
+    if kind=="number":
+        if params:return "0"+("."+"0"*params[2] if params[2] else "")
+        return fmt if fmt in NUMBER_FORMATS or re.fullmatch(r"0{2,12}",fmt) else "General"
+    if kind=="id":return fmt if numeric_id and re.fullmatch(r"0{2,12}",fmt) else "General" if numeric_id else "@"
+    if kind=="date":return fmt if fmt in DATE_FORMATS else "yyyy-mm-dd"
+    if kind=="datetime":return "yyyy-mm-dd hh:mm"
+    if kind=="time":return "hh:mm"
+    if kind in {"retain","blank"}:return fmt
+    if kind in {"sum","bool"}:return "General"
+    return "@"
+
 @dataclass(frozen=True)
 class Field:
     column: int
@@ -219,6 +233,9 @@ def _propose_regions(ws):
             occupied.extend(((a,b),(c,d)))
     def bounds(points):
         return min(x for x,y in points),min(y for x,y in points),max(x for x,y in points),max(y for x,y in points)
+    if len(merges)>1000:
+        a,b,c,d=whole
+        return [(f"{get_column_letter(a)}{b}:{get_column_letter(c)}{d}",1)]
     declared=[]
     for table in ws.tables.values():
         if len(declared)>=8:declared=[];break
@@ -590,8 +607,8 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                 dim.width=max(dim.width if len(layouts[r.sheet])>1 else 0,f.width)
                 if rule.kind=="retain":retained_columns+=1
                 params=parsed_rules[(r.key,f.column)]
-                fmt=("0"+("."+"0"*params[2] if params[2] else "")) if rule.kind=="number" and params else (f.fmt if rule.kind=="date" and f.fmt in {"yyyy-mm-dd","yyyy/mm/dd","m/d","mm/dd"} else "yyyy-mm-dd") if rule.kind=="date" else "yyyy-mm-dd hh:mm" if rule.kind=="datetime" else "hh:mm" if rule.kind=="time" else "General" if rule.kind in {"sum","postal"} else f.fmt
-                output_fields.append({"column":outcol,"label":label,"header_row":label_row,"kind":rule.kind,"number_format":fmt,"generator_parameters":([str(x) for x in params] if rule.kind in {"date","datetime"} else list(params)),"id_pattern":(rule.pattern or "UUUU-DDDDDD") if rule.kind=="id" else None,"category_count":(rule.category_count or f.category_count) if rule.kind=="category" else None,"link_role":rule.link_role,"link_group":list(groups).index(rule.link)+1 if rule.link else None,"blank_every":rule.blank_every})
+                fmt=output_format(rule.kind,f.fmt,params,f.numeric_id and set(rule.pattern or "UUUU-DDDDDD")=={"D"})
+                output_fields.append({"column":outcol,"label":label,"header_row":label_row,"kind":rule.kind,"number_format":fmt,"generator_parameters":([str(x) for x in params] if rule.kind in {"date","datetime"} else [mapping[x] for x in params] if rule.kind=="sum" else list(params)),"id_pattern":(rule.pattern or "UUUU-DDDDDD") if rule.kind=="id" else None,"category_count":(rule.category_count or f.category_count) if rule.kind=="category" else None,"link_role":rule.link_role,"link_group":list(groups).index(rule.link)+1 if rule.link else None,"blank_every":rule.blank_every})
                 for n in range(1,counts[r.key]+1):
                     if rule.kind=="blank" or (rule.blank_every and n%rule.blank_every==0):
                         cell=ws.cell(header_row+n,outcol)
@@ -621,7 +638,10 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                     elif rule.kind=="number" and f.fmt in {"0.0","0.00","0.000","#,##0.00"}:v=((n*7)%101)+0.25
                     else: v=_value(rule.kind,n)
                     cell = _literal(ws,header_row+n,outcol,v)
-                    cell.number_format = fmt
+                    if rule.kind=="retain" and isinstance(v,(date,datetime,time,timedelta)) and fmt=="General":
+                        # Retain the safe date/time storage type, not a custom source format.
+                        pass
+                    else:cell.number_format = fmt
                     apply(cell,f.data_style,preserve_palette)
                 if rule.kind=="category" and counts[r.key]:
                     formula='"'+",".join(f"Group-{i}" for i in range(1,(rule.category_count or f.category_count)+1))+'"'

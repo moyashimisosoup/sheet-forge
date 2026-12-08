@@ -43,11 +43,12 @@ jobs:
       - run: python -m pip install -r requirements-build.txt
       - run: python run_sheet_forge.py --self-test
       - run: python -m PyInstaller --noconfirm --clean --windowed --onedir --name SheetForge run_sheet_forge.py
+      - name: Verify packaged GUI with Windows outbound firewall blocked
+        shell: pwsh
+        run: ./installer/verify_offline.ps1 -Executable dist/SheetForge/SheetForge.exe
       - shell: pwsh
         run: |
           if (!(Test-Path dist/SheetForge/SheetForge.exe)) { throw "Missing executable" }
-          $process = Start-Process -FilePath (Resolve-Path dist/SheetForge/SheetForge.exe) -ArgumentList "--self-test" -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Packaged GUI smoke failed: $($process.ExitCode)" }
           Compress-Archive -Path dist/SheetForge -DestinationPath SheetForge-evaluation-win.zip
           (Get-FileHash SheetForge-evaluation-win.zip -Algorithm SHA256).Hash.ToLower() + "  SheetForge-evaluation-win.zip" | Set-Content SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
@@ -128,7 +129,10 @@ jobs:
         run: |
           $exe=Get-Item setup-dist/SheetForge-Setup-0.1.4.exe
           $hash=(Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          [IO.File]::WriteAllText((Join-Path $exe.DirectoryName 'SETUP-SHA256.txt'),"$hash  $($exe.Name)"+[Environment]::NewLine)
+          $fixture=Get-Item setup-dist/SheetForge-synthetic-acceptance.xlsx
+          $fixtureHash=(Get-FileHash $fixture.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path $exe.DirectoryName 'SETUP-SHA256.txt'),"$hash  $($exe.Name)"+[Environment]::NewLine+"$fixtureHash  $($fixture.Name)"+[Environment]::NewLine)
+          @{app="APP-037";version="0.1.4";channel="evaluation";commit=$env:GITHUB_SHA;run=$env:GITHUB_RUN_ID;setup_sha256=$hash;fixture_sha256=$fixtureHash;signature="unsigned evaluation";real_data_approved=$false} | ConvertTo-Json | Set-Content setup-dist/BUILD-INFO.json -Encoding utf8
           Write-Host "Signature status: $((Get-AuthenticodeSignature -LiteralPath $exe.FullName).Status)"
       - uses: actions/upload-artifact@v4
         with:

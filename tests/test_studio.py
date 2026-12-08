@@ -308,3 +308,15 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(report["regions"],3)
         self.assertEqual(report["sheets"],2)
         self.assertNotIn("FictionalCanaryPerson",str(report))
+
+    def test_numeric_rule_does_not_reuse_date_format(self):
+        p=self.p.parent/"dateformat.xlsx"
+        from datetime import datetime
+        w=Workbook();s=w.active;s.append(["年月日","管理ID"])
+        s.append([datetime(2010,1,1),"ZZ-0001"]);s["A2"].number_format="yyyy-mm-dd"
+        w.save(p);w.close()
+        project=load_project(p)
+        raw,_=build(project,2,{(1,1):Rule("number",parameters="1,9,0")})
+        w=load_workbook(io.BytesIO(raw));s=w.active
+        self.assertEqual(s["A2"].value,1);self.assertEqual(s["A2"].number_format,"0")
+        self.assertEqual(s["B2"].number_format,"@");w.close()
