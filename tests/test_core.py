@@ -97,3 +97,23 @@ class CoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class PackageAuditTests(unittest.TestCase):
+    def rewrite(self, raw, path, transform):
+        target=io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(raw)) as src, zipfile.ZipFile(target,"w") as dst:
+            for name in src.namelist():
+                data=src.read(name)
+                dst.writestr(name,transform(data) if name==path else data)
+        return target.getvalue()
+
+    def test_reject_unknown_sheet_relationship_and_output_elements(self):
+        w=Workbook();w.active.append(["header"]);buf=io.BytesIO();w.save(buf);w.close()
+        raw=buf.getvalue()
+        _check_zip(raw,output=True)
+        bad=self.rewrite(raw,"xl/_rels/workbook.xml.rels",lambda b:b.replace(b"/xl/worksheets/sheet1.xml",b"/xl/styles.xml"))
+        with self.assertRaises(ForgeError):_check_zip(bad)
+        bad=self.rewrite(raw,"xl/worksheets/sheet1.xml",lambda b:b.replace(b"</worksheet>",b'<extLst><ext uri="synthetic"/></extLst></worksheet>'))
+        with self.assertRaises(ForgeError):_check_zip(bad,output=True)
+        bad=self.rewrite(raw,"xl/workbook.xml",lambda b:b.replace(b"<definedNames/>",b'<definedNames><definedName name="Synthetic">1</definedName></definedNames>'))
+        with self.assertRaises(ForgeError):_check_zip(bad,output=True)

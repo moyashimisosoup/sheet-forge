@@ -9,6 +9,7 @@ from pathlib import Path
 from .core import _check_zip
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import range_boundaries
 from .audit import TextAudit
@@ -93,6 +94,7 @@ class Field:
     data_align: str = "general"
     category_count: int = 3
     numeric_id: bool = False
+    list_validation: bool = False
 
 @dataclass(frozen=True)
 class Region:
@@ -129,6 +131,8 @@ class Rule:
     approved_label: bool = False
     link: str = ""
     category_count: int = 0
+    link_role: str = "row"
+    blank_every: int = 0
 
 def _header_depth(ws, box):
     """Infer only a bounded leading merged header; manual selection can override."""
@@ -255,7 +259,19 @@ def load_project(path: Path, selections: dict[int,str] | None = None,
                     distinct=len({_normal(v) if isinstance(v,str) else str(v) for v in data})
                     if kind=="text" and len(data)>=8 and 1<distinct<=min(8,len(data)//2) and all(isinstance(v,str) and len(v)<=24 for v in data):
                         kind="category"
-                    count=max(1,min(32,distinct)) if kind=="category" and distinct else 3
+                    # Read only the cardinality of a literal inline list. Never carry source choices.
+                    list_count=0
+                    for dv in ws.data_validations.dataValidation:
+                        formula=dv.formula1
+                        if dv.type!="list" or not isinstance(formula,str) or len(formula)>255 or not formula.startswith('"') or not formula.endswith('"') or '"' in formula[1:-1]:
+                            continue
+                        if any(a.min_col<=c<=a.max_col and a.min_row<=b and a.max_row>=leaf+1 for a in dv.sqref.ranges):
+                            choices=formula[1:-1].split(",")
+                            if all(choices) and 1<=len(set(choices))<=32:
+                                list_count=max(list_count,len(set(choices)))
+                                sensitive.update(v for x in choices for v in _tokens(x))
+                    if list_count and kind in {"text","category"}: kind="category"
+                    count=list_count or (max(1,min(32,distinct)) if kind=="category" and distinct else 3)
                     dim = ws.column_dimensions.get(get_column_letter(c))
                     width = max(8,min(40,round(dim.width))) if dim and dim.width else 15
                     sample = next((x for x in vals if x.value is not None),None)
@@ -265,7 +281,7 @@ def load_project(path: Path, selections: dict[int,str] | None = None,
                     edges = (h.border.left,h.border.right,h.border.top,h.border.bottom)
                     border = any(e is not None and e.style in {"thin","medium","thick","dotted","dashed","double"} for e in edges)
                     fields.append(Field(c,kind,fmt,pattern,width,label,bool(h.font.bold),align(h),border,
-                                        bool(sample.font.bold) if sample else False,align(sample),count,numeric_id))
+                                        bool(sample.font.bold) if sample else False,align(sample),count,numeric_id,bool(list_count)))
                     if label:
                         approved_header_positions.add((h.row,h.column))
                         headings.update(_tokens(label))
@@ -318,12 +334,29 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
     if sum((r.right*(r.top+r.header_depth-1+counts[r.sheet]) if preserve_coordinates else len(r.fields)*(r.header_depth+counts[r.sheet])) for r in project.regions)>MAX_CELLS or any(r.top+r.header_depth-1+counts[r.sheet]>MAX_ROWS for r in project.regions):
         raise ForgeError("Output cell limit")
     allowed = KINDS|{"blank","remove"}
+    groups={}
+    for r in project.regions:
+        for f in r.fields:
+            rule=rules.get((r.sheet,f.column),Rule(f.kind,f.pattern))
+            if rule.link_role not in {"row","primary","foreign"} or (rule.link_role!="row" and (rule.kind!="id" or not rule.link)) or type(rule.blank_every) is not int or not 0<=rule.blank_every<=1000 or (rule.link and rule.blank_every):
+                raise ForgeError("Invalid relationship or missingness rule")
+            if rule.link:
+                groups.setdefault(rule.link,[]).append((rule.link_role,counts[r.sheet]))
+    parent_counts={}
+    for key,members in groups.items():
+        roles={role for role,_ in members}
+        if roles=={"row"}: continue
+        parents=[count for role,count in members if role=="primary"]
+        if "row" in roles or len(parents)!=1 or ("foreign" in roles and parents[0]==0):
+            raise ForgeError("Each relational group requires one nonempty primary")
+        parent_counts[key]=parents[0]
     wb = Workbook()
     wb.remove(wb.active)
     wb.properties.creator = "Sheet Forge"
     approved = set()
     links = {}
     expected = []
+    output_schema=[]
     try:
         for i,r in enumerate(project.regions,1):
             title = r.label if r.sheet in approved_sheets else f"Sheet_{i:02d}"
@@ -338,6 +371,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
             kept = 0
             mapping={}
             labels={}
+            output_fields=[]
             for f in r.fields:
                 rule=rules.get((r.sheet,f.column),Rule(f.kind,f.pattern))
                 if rule.kind!="remove": mapping[f.column]=f.column if preserve_coordinates else len(mapping)+1
@@ -376,12 +410,17 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                     side=Side(style="thin",color="A0A0A0")
                     cell.border=Border(left=side,right=side,top=side,bottom=side)
                 ws.column_dimensions[get_column_letter(outcol)].width=f.width
+                output_fields.append({"column":outcol,"label":label,"header_row":label_row,"kind":rule.kind,"number_format":f.fmt,"id_pattern":rule.pattern if rule.kind=="id" else None,"category_count":(rule.category_count or f.category_count) if rule.kind=="category" else None,"link_role":rule.link_role,"link_group":list(groups).index(rule.link)+1 if rule.link else None,"blank_every":rule.blank_every})
                 for n in range(1,counts[r.sheet]+1):
-                    if rule.kind=="blank":
+                    if rule.kind=="blank" or (rule.blank_every and n%rule.blank_every==0):
+                        cell=ws.cell(header_row+n,outcol)
+                        cell.number_format=f.fmt
+                        cell.alignment=Alignment(horizontal=f.data_align)
                         continue
                     pat=rule.pattern or "UUUU-DDDDDD"
                     if rule.kind=="id":
-                        v=pattern_value(pat,n)
+                        ordinal=(n-1)%parent_counts[rule.link]+1 if rule.link_role=="foreign" else n
+                        v=pattern_value(pat,ordinal)
                         if f.numeric_id and set(pat)=={"D"}: v=int(v)
                     elif rule.kind=="category":
                         v=f"Group-{(n-1)%(rule.category_count or f.category_count)+1}"
@@ -390,6 +429,14 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                     cell.number_format = "yyyy-mm-dd" if rule.kind=="date" else f.fmt
                     cell.font=Font(bold=f.data_bold)
                     cell.alignment=Alignment(horizontal=f.data_align)
+                if rule.kind=="category" and counts[r.sheet]:
+                    formula='"'+",".join(f"Group-{i}" for i in range(1,(rule.category_count or f.category_count)+1))+'"'
+                    if len(formula)<=255:
+                        dv=DataValidation(type="list",formula1=formula,allow_blank=True,showErrorMessage=True)
+                        ws.add_data_validation(dv)
+                        dv.add(f"{get_column_letter(outcol)}{header_row+1}:{get_column_letter(outcol)}{header_row+counts[r.sheet]}")
+                        output_fields[-1]["dropdown"]=True
+                    else: output_fields[-1]["dropdown"]=False
             if not kept:
                 raise ForgeError("All columns removed")
             # Upper headings are newly generated, never copied. Recreate safe merges.
@@ -406,6 +453,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                 ws.merge_cells(start_row=b,start_column=a,end_row=d,end_column=c)
             ws.freeze_panes=f"A{header_row+1}"
             expected.append((title,outcol))
+            output_schema.append({"sheet_name":title,"header_start":header_start,"header_depth":r.header_depth,"rows":counts[r.sheet],"merges":preserved_merges,"fields":output_fields})
         out = io.BytesIO()
         wb.save(out)
         raw = out.getvalue()
@@ -430,6 +478,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
     finally:
         check.close()
     return raw,{"status":"review_required","sheets":len(expected),"requested_rows":rows,"generated_rows":list(counts.values()),"preserve_coordinates":preserve_coordinates,
-                "checks":["fresh_workbook","zip_allowlist","reopened","normalized_exact_and_bounded_substring_collision"],
+                "output_schema":{"schema_version":1,"status":"review_required","sheets":output_schema},
+                "checks":["fresh_workbook","zip_allowlist","relationship_and_content_type_audit","reopened","normalized_exact_and_bounded_substring_collision"],
                 "limitations":["not anonymous by guarantee","single-character, numeric and indirect identifiers not comprehensively audited",
                                "user review mandatory","synthetic fixtures only"]}

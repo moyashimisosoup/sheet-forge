@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from defusedxml.ElementTree import fromstring
+from .opc import check_package
 
 os.environ["OPENPYXL_LXML"] = "False"
 os.environ["OPENPYXL_DEFUSEDXML"] = "True"
@@ -88,6 +89,8 @@ def _check_zip(raw: bytes, *, output: bool = False) -> None:
                             raise ForgeError("Unexpected output feature")
         if "[Content_Types].xml" not in names or "xl/workbook.xml" not in names:
             raise ForgeError("Not a supported workbook")
+        try: check_package(z,names,output)
+        except Exception: raise ForgeError("Unsupported workbook package structure") from None
 
 @dataclass(frozen=True)
 class Column:

@@ -146,3 +146,25 @@ class StudioTests(unittest.TestCase):
         project.sensitive.remove("sample")
         project.sensitive.add("氏名")
         with self.assertRaises(ForgeError):build(project,1,{(1,1):Rule("name",approved_label=True),(1,2):Rule("text",approved_label=True)})
+
+    def test_inline_list_and_relations(self):
+        from openpyxl.worksheet.datavalidation import DataValidation
+        p=self.p.parent/"relation.xlsx"
+        w=Workbook();a=w.active;a.append(["管理ID","区分"])
+        a.append(["ZZ-0101","SyntheticOptionA"]);a.append(["ZZ-0102","SyntheticOptionB"])
+        dv=DataValidation(type="list",formula1='"SyntheticOptionA,SyntheticOptionB,SyntheticOptionC"')
+        a.add_data_validation(dv);dv.add("B2:B3")
+        b=w.create_sheet("Children");b.append(["管理ID","備考"])
+        for i in range(5):b.append(["ZZ-0101","SyntheticDetail"+str(i)])
+        w.save(p);w.close()
+        project=load_project(p)
+        self.assertEqual(project.regions[0].fields[1].category_count,3)
+        raw,report=build(project,None,{(1,1):Rule("id","UU-DDDD",link="group",link_role="primary"),(2,1):Rule("id","UU-DDDD",link="group",link_role="foreign"),(2,2):Rule("text",blank_every=2)})
+        w=load_workbook(io.BytesIO(raw));a,b=w.worksheets
+        self.assertEqual([b.cell(i,1).value for i in range(2,7)],["AA-0000","AA-0001","AA-0000","AA-0001","AA-0000"])
+        self.assertEqual(a.data_validations.dataValidation[0].formula1,'"Group-1,Group-2,Group-3"')
+        self.assertIsNone(b["B3"].value)
+        self.assertEqual(report["output_schema"]["sheets"][1]["fields"][0]["link_group"],1)
+        self.assertNotIn("SyntheticOption",str(report))
+        w.close()
+        with self.assertRaises(ForgeError):build(project,None,{(2,1):Rule("id","UU-DDDD",link="group",link_role="foreign")})

@@ -27,6 +27,7 @@ class StudioApp:
         root.title(f"Sheet Forge {VERSION} | 評価版")
         self.pending_update=None
         self.update_busy=False
+        self.input_busy=False
         self.notified_update=None
         self.online_candidate=None
         self.online_checked=None
@@ -114,6 +115,12 @@ class StudioApp:
         self.category_count=tk.StringVar(value="3")
         ttk.Label(edit,text="架空の選択肢数 (1〜32)").grid(row=3,column=0,sticky="w")
         ttk.Spinbox(edit,from_=1,to=32,textvariable=self.category_count,width=7).grid(row=3,column=1,sticky="w")
+        self.role=tk.StringVar(value="行連動")
+        ttk.Label(edit,text="ID連動の種類").grid(row=4,column=0,sticky="w")
+        ttk.Combobox(edit,state="readonly",textvariable=self.role,values=["行連動","主キー","参照キー"],width=14).grid(row=4,column=1,sticky="w")
+        self.blank_every=tk.StringVar(value="0")
+        ttk.Label(edit,text="空欄間隔（0=なし）").grid(row=5,column=0,sticky="w")
+        ttk.Spinbox(edit,from_=0,to=1000,textvariable=self.blank_every,width=7).grid(row=5,column=1,sticky="w")
         self.preview_text=tk.Text(result,wrap="none",state="disabled",font=("Consolas",10))
         self.preview_text.pack(fill="both",expand=True)
         self.review=tk.BooleanVar()
@@ -130,7 +137,7 @@ class StudioApp:
             messagebox.showerror("更新設定","設定を保存できません。")
 
     def check_online(self, automatic=False):
-        if self.project is not None or self.update_busy:
+        if self.project is not None or self.update_busy or self.input_busy:
             if not automatic: messagebox.showinfo("更新","作業を保存し、リセットしてください。")
             return
         if not update.installed():
@@ -165,7 +172,7 @@ class StudioApp:
         self.root.after(100,poll)
 
     def download_online(self,c):
-        if self.project is not None or self.update_busy:return
+        if self.project is not None or self.update_busy or self.input_busy:return
         self.update_busy=True
         q=queue.Queue()
         self.status.set("更新ファイルを取得・検証しています…")
@@ -199,7 +206,7 @@ class StudioApp:
         except Exception: messagebox.showerror("更新","更新フォルダーを開けません。")
 
     def auto_tick(self):
-        if self.auto_check.get() and self.project is None and not self.update_busy:
+        if self.auto_check.get() and self.project is None and not self.update_busy and not self.input_busy:
             try:
                 if update.installed():
                     p=update.discover(update.inbox())
@@ -208,13 +215,13 @@ class StudioApp:
                         self.status.set("新しいローカル更新候補があります。更新メニューから確認してください。")
             except Exception: pass
         import time
-        if self.online_check.get() and self.project is None and not self.update_busy and (self.online_checked is None or time.monotonic()-self.online_checked>3600):
+        if self.online_check.get() and self.project is None and not self.update_busy and not self.input_busy and (self.online_checked is None or time.monotonic()-self.online_checked>3600):
             self.online_checked=time.monotonic()
             self.check_online(automatic=True)
         self.root.after(60000,self.auto_tick)
 
     def check_update(self):
-        if self.project is not None or self.update_busy:
+        if self.project is not None or self.update_busy or self.input_busy:
             messagebox.showinfo("更新","先に作業を保存し、リセットしてください。"); return
         try:
             if not update.installed():
@@ -277,21 +284,27 @@ class StudioApp:
     def open(self):
         if self.update_busy:
             messagebox.showinfo("更新","更新処理中はExcelを開けません。"); return
-        p=filedialog.askopenfilename(filetypes=[("Excel workbook","*.xlsx")])
-        if not p: return
-        self.open_project(Path(p))
+        self.input_busy=True
+        try:
+            p=filedialog.askopenfilename(filetypes=[("Excel workbook","*.xlsx")])
+            if p:self.open_project(Path(p))
+        finally:self.input_busy=False
 
     def open_project(self,p):
         if self.update_busy:return
-        self.reset()
+        previous=self.input_busy
+        self.input_busy=True
         try:
-            candidate=load_project(Path(p))
-        except Exception:
-            candidate=self.manual_layout(Path(p))
-            if candidate is None: return
-        self.path=Path(p); self.project=candidate
-        self.populate()
-        self.status.set("元見出しは端末内だけに表示します。初期値はすべて一般化です。")
+            self.reset()
+            try:
+                candidate=load_project(Path(p))
+            except Exception:
+                candidate=self.manual_layout(Path(p))
+                if candidate is None: return
+            self.path=Path(p); self.project=candidate
+            self.populate()
+            self.status.set("元見出しは端末内だけに表示します。初期値はすべて一般化です。")
+        finally:self.input_busy=previous
 
     def manual_layout(self,path):
         try: layouts=scan_layouts(path)
@@ -349,6 +362,8 @@ class StudioApp:
         self.kind.set(KINDS_JA[r.kind]); self.pattern.set(r.pattern)
         self.keep.set(r.approved_label); self.link.set(r.link)
         self.category_count.set(str(r.category_count or f.category_count))
+        self.role.set({"row":"行連動","primary":"主キー","foreign":"参照キー"}[r.link_role])
+        self.blank_every.set(str(r.blank_every))
 
     def apply(self):
         if not self.active or not self.table.selection(): return
@@ -358,9 +373,11 @@ class StudioApp:
         try:
             count=int(self.category_count.get()) if k=="category" else 0
             if k=="category" and not 1<=count<=32: raise ValueError()
+            blank=int(self.blank_every.get())
+            if not 0<=blank<=1000:raise ValueError()
         except ValueError:
-            messagebox.showerror("規則","選択肢数は1〜32です。");return
-        self.rules[(self.active.sheet,col)]=Rule(k,self.pattern.get().strip() if k=="id" else "",self.keep.get(),self.link.get().strip() if k=="id" else "",count)
+            messagebox.showerror("規則","選択肢数は1〜32、空欄間隔は0〜1000です。");return
+        self.rules[(self.active.sheet,col)]=Rule(k,self.pattern.get().strip() if k=="id" else "",self.keep.get(),self.link.get().strip() if k=="id" else "",count,{"行連動":"row","主キー":"primary","参照キー":"foreign"}[self.role.get()] if k=="id" else "row",blank)
         self.invalidate(); self.choose_sheet()
         if self.table.exists(str(col)):
             self.table.selection_set(str(col)); self.table.see(str(col)); self.choose_field()
@@ -424,7 +441,7 @@ class StudioApp:
         dest=filedialog.asksaveasfilename(defaultextension=".json",initialfile="schema-candidate.json",filetypes=[("JSON","*.json")])
         if not dest: return
         try:
-            with Path(dest).open("x",encoding="utf-8") as f: json.dump(self.project.schema(),f,ensure_ascii=False,indent=2)
+            with Path(dest).open("x",encoding="utf-8") as f: json.dump(self.report["output_schema"] if self.report else self.project.schema(),f,ensure_ascii=False,indent=2)
         except Exception: messagebox.showerror("保存停止","別の保存先を選択してください。")
 
 def main(ready_event=None):
