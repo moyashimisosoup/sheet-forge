@@ -18,7 +18,7 @@ from sheet_forge.launcher import signal_ready
  
 KINDS_JA = {"name":"氏名","kana":"フリガナ","email":"メール","phone":"電話",
 "address":"住所","id":"ID","category":"選択肢","date":"日付","number":"数値",
-"bool":"真偽値","text":"自由記述","blank":"空欄化","remove":"除外",retain":"元値を保持（要承認）","postal":"郵便番号","time":"時刻","datetime":"日時","sum":"合計式（合成列）"}
+"bool":"真偽値","text":"自由記述","blank":"空欄化","remove":"除外","retain":"元値を保持（要承認）","postal":"郵便番号","time":"時刻","datetime":"日時","sum":"合計式（合成列）"}
 REVERSE = {v:k for k,v in KINDS_JA.items()}
 
 class StudioApp:
