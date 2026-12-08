@@ -173,7 +173,10 @@ def _validate(path, pin, current, verifier):
     data=verifier(path)
     if data.get("pin")!=pin:
         raise UpdateError("Signer pin mismatch")
-    if data.get("product")!="Sheet Forge":
+    # Inno Setup pads version-resource strings with ASCII spaces.
+    # Accept only that padding; reject any different product name.
+    product=data.get("product")
+    if not isinstance(product,str) or product.rstrip(" ")!="Sheet Forge":
         raise UpdateError("Product name mismatch")
     if data.get("version")!=m.group(1):
         raise UpdateError("Product version mismatch")

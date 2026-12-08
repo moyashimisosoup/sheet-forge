@@ -17,6 +17,10 @@ class UpdateTests(unittest.TestCase):
         pin="a"*64
         good=lambda _:dict(pin=pin,product="Sheet Forge",version="0.1.2")
         _validate(p,pin,"0.1.0",good)
+        _validate(p,pin,"0.1.0",lambda _:dict(pin=pin,product="Sheet Forge"+" "*49,version="0.1.2"))
+        for product in [" Sheet Forge","Sheet Forge Other","Sheet Forge\t","Sheet Forge\u3000",None]:
+            with self.assertRaises(UpdateError):
+                _validate(p,pin,"0.1.0",lambda _:dict(pin=pin,product=product,version="0.1.2"))
         for bad in ["", "b"*64]:
             with self.assertRaises(UpdateError): _validate(p,bad,"0.1.0",good)
         with self.assertRaises(UpdateError): _validate(p,pin,"0.1.2",good)
