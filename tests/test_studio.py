@@ -168,3 +168,15 @@ class StudioTests(unittest.TestCase):
         self.assertNotIn("SyntheticOption",str(report))
         w.close()
         with self.assertRaises(ForgeError):build(project,None,{(2,1):Rule("id","UU-DDDD",link="group",link_role="foreign")})
+
+    def test_id_collision_offsets(self):
+        p=self.p.parent/"ids.xlsx"
+        w=Workbook();s=w.active
+        s.append(["管理ID","番号"])
+        s.append(["AA-0000",0]);s.append(["AA-0001",1])
+        s["B2"].number_format="000";s["B3"].number_format="000"
+        w.save(p);w.close()
+        project=load_project(p);raw,_=build(project,2)
+        w=load_workbook(io.BytesIO(raw));s=w.active
+        self.assertEqual([s["A2"].value,s["A3"].value],["AA-0002","AA-0003"])
+        self.assertEqual([s["B2"].value,s["B3"].value],[2,3]);w.close()

@@ -104,7 +104,11 @@ class PackageAuditTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(raw)) as src, zipfile.ZipFile(target,"w") as dst:
             for name in src.namelist():
                 data=src.read(name)
-                dst.writestr(name,transform(data) if name==path else data)
+                if name==path:
+                    changed=transform(data)
+                    self.assertNotEqual(changed,data,"Mutation did not change the fixture")
+                    data=changed
+                dst.writestr(name,data)
         return target.getvalue()
 
     def test_reject_unknown_sheet_relationship_and_output_elements(self):
@@ -115,5 +119,5 @@ class PackageAuditTests(unittest.TestCase):
         with self.assertRaises(ForgeError):_check_zip(bad)
         bad=self.rewrite(raw,"xl/worksheets/sheet1.xml",lambda b:b.replace(b"</worksheet>",b'<extLst><ext uri="synthetic"/></extLst></worksheet>'))
         with self.assertRaises(ForgeError):_check_zip(bad,output=True)
-        bad=self.rewrite(raw,"xl/workbook.xml",lambda b:b.replace(b"<definedNames/>",b'<definedNames><definedName name="Synthetic">1</definedName></definedNames>'))
+        bad=self.rewrite(raw,"xl/workbook.xml",lambda b:b.replace(b"</workbook>",b'<definedNames><definedName name="Synthetic">1</definedName></definedNames></workbook>'))
         with self.assertRaises(ForgeError):_check_zip(bad,output=True)

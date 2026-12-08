@@ -52,7 +52,7 @@ def _tokens(v):
     if not isinstance(v, str):
         return set()
     n = _normal(v)
-    return {n} if len(n) >= 2 else set()
+    return {n} if n else set()
 
 def _literal(ws, row, col, value):
     cell = ws.cell(row, col, value)
@@ -108,12 +108,14 @@ class Region:
     header_depth: int = 1
     merges: tuple[tuple[int,int,int,int], ...] = ()
     visible_rows: int = 0
+    preview: tuple = field(default=(),repr=False)
 
 @dataclass
 class Project:
     regions: tuple[Region, ...]
     sensitive: set[str] = field(repr=False)
     headings: set[str] = field(repr=False)
+    numeric_source: set[int] = field(default_factory=set,repr=False)
 
     def schema(self):
         return {"schema_version":3,"status":"review_required","regions":[
@@ -187,6 +189,7 @@ def load_project(path: Path, selections: dict[int,str] | None = None,
         _check_zip(raw)
         wb = load_workbook(io.BytesIO(raw), read_only=False, data_only=False, keep_links=False)
         regions, sensitive, headings = [], set(), set()
+        numeric_source=set()
         header_depths=header_depths or {}
         if len(wb.worksheets)>MAX_SHEETS:
             raise ForgeError("Sheet limit")
@@ -287,7 +290,8 @@ def load_project(path: Path, selections: dict[int,str] | None = None,
                         headings.update(_tokens(label))
                 if fields:
                     regions.append(Region(idx,l,t,r,b,ws.title,tuple(fields),depth,tuple(sorted(merges)),
-                                          sum(not (ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden) for j in range(leaf+1,b+1))))
+                                          sum(not (ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden) for j in range(leaf+1,b+1)),
+                                          tuple((j,tuple((str(ws.cell(j,f.column).value)[:160] if ws.cell(j,f.column).value is not None else "") for f in fields)) for j in range(t,min(b,t+29)+1) if not (ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden))))
                     headings.update(_tokens(ws.title))
                 else:
                     sensitive.update(_tokens(ws.title))
@@ -298,6 +302,8 @@ def load_project(path: Path, selections: dict[int,str] | None = None,
                 for c in row:
                     if (c.row,c.column) not in approved_header_positions:
                         sensitive.update(_tokens(c.value))
+                        if type(c.value) in (int,float) and 0<=c.value<10**12 and int(c.value)==c.value:
+                            numeric_source.add(int(c.value))
                     if c.comment:
                         sensitive.update(_tokens(c.comment.text))
                         sensitive.update(_tokens(c.comment.author))
@@ -311,7 +317,7 @@ def load_project(path: Path, selections: dict[int,str] | None = None,
             raise ForgeError("Selection references missing or hidden sheet")
         if not regions:
             raise ForgeError("No visible supported region")
-        return Project(tuple(regions),sensitive,headings)
+        return Project(tuple(regions),sensitive,headings,numeric_source)
     except ForgeError:
         raise
     except Exception:
@@ -350,6 +356,33 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
         if "row" in roles or len(parents)!=1 or ("foreign" in roles and parents[0]==0):
             raise ForgeError("Each relational group requires one nonempty primary")
         parent_counts[key]=parents[0]
+    # Select one independent non-colliding ID sequence per linked group/field.
+    specs={}
+    for r in project.regions:
+        for f in r.fields:
+            rule=rules.get((r.sheet,f.column),Rule(f.kind,f.pattern))
+            if rule.kind!="id": continue
+            pat=rule.pattern or "UUUU-DDDDDD"
+            storage=f.numeric_id and set(pat)=={"D"}
+            key=("group",rule.link) if rule.link else ("field",r.sheet,f.column)
+            count=parent_counts[rule.link] if rule.link_role=="foreign" else counts[r.sheet]
+            prev=specs.get(key)
+            if prev and prev[:2]!=(pat,storage):raise ForgeError("Inconsistent linked ID pattern or storage type")
+            specs[key]=(pat,storage,max(count,prev[2] if prev else 0))
+    offsets={}
+    for key,(pat,storage,count) in specs.items():
+        if not count: offsets[key]=0;continue
+        # Bound work; prefer the first contiguous sequence not containing observed IDs.
+        run=0
+        for n in range(1,10001+count):
+            try: value=pattern_value(pat,n)
+            except ForgeError:break
+            forbidden=int(value) in project.numeric_source if storage else _normal(value) in project.sensitive
+            run=0 if forbidden else run+1
+            if run>=count:
+                offsets[key]=n-count
+                break
+        if key not in offsets:raise ForgeError("ID capacity or source collision: choose a longer pattern")
     wb = Workbook()
     wb.remove(wb.active)
     wb.properties.creator = "Sheet Forge"
@@ -410,7 +443,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                     side=Side(style="thin",color="A0A0A0")
                     cell.border=Border(left=side,right=side,top=side,bottom=side)
                 ws.column_dimensions[get_column_letter(outcol)].width=f.width
-                output_fields.append({"column":outcol,"label":label,"header_row":label_row,"kind":rule.kind,"number_format":f.fmt,"id_pattern":rule.pattern if rule.kind=="id" else None,"category_count":(rule.category_count or f.category_count) if rule.kind=="category" else None,"link_role":rule.link_role,"link_group":list(groups).index(rule.link)+1 if rule.link else None,"blank_every":rule.blank_every})
+                output_fields.append({"column":outcol,"label":label,"header_row":label_row,"kind":rule.kind,"number_format":f.fmt,"id_pattern":(rule.pattern or "UUUU-DDDDDD") if rule.kind=="id" else None,"category_count":(rule.category_count or f.category_count) if rule.kind=="category" else None,"link_role":rule.link_role,"link_group":list(groups).index(rule.link)+1 if rule.link else None,"blank_every":rule.blank_every})
                 for n in range(1,counts[r.sheet]+1):
                     if rule.kind=="blank" or (rule.blank_every and n%rule.blank_every==0):
                         cell=ws.cell(header_row+n,outcol)
@@ -420,7 +453,8 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                     pat=rule.pattern or "UUUU-DDDDDD"
                     if rule.kind=="id":
                         ordinal=(n-1)%parent_counts[rule.link]+1 if rule.link_role=="foreign" else n
-                        v=pattern_value(pat,ordinal)
+                        key=("group",rule.link) if rule.link else ("field",r.sheet,f.column)
+                        v=pattern_value(pat,ordinal+offsets[key])
                         if f.numeric_id and set(pat)=={"D"}: v=int(v)
                     elif rule.kind=="category":
                         v=f"Group-{(n-1)%(rule.category_count or f.category_count)+1}"
@@ -480,5 +514,5 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
     return raw,{"status":"review_required","sheets":len(expected),"requested_rows":rows,"generated_rows":list(counts.values()),"preserve_coordinates":preserve_coordinates,
                 "output_schema":{"schema_version":1,"status":"review_required","sheets":output_schema},
                 "checks":["fresh_workbook","zip_allowlist","relationship_and_content_type_audit","reopened","normalized_exact_and_bounded_substring_collision"],
-                "limitations":["not anonymous by guarantee","single-character, numeric and indirect identifiers not comprehensively audited",
+                "limitations":["not anonymous by guarantee","numeric non-ID values, arbitrary fragments and indirect identifiers not comprehensively audited",
                                "user review mandatory","synthetic fixtures only"]}

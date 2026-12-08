@@ -95,7 +95,18 @@ class StudioApp:
         ttk.Checkbutton(left,text="元シート名を保持（要確認）",variable=self.keep_sheet,command=self.sheet_approval).pack(anchor="w")
         self.tabs=ttk.Notebook(center); self.tabs.pack(fill="both",expand=True)
         fields=ttk.Frame(self.tabs); result=ttk.Frame(self.tabs)
-        self.tabs.add(fields,text="生成規則"); self.tabs.add(result,text="出力プレビュー")
+        source=ttk.Frame(self.tabs)
+        self.tabs.add(fields,text="生成規則"); self.tabs.add(source,text="元表（端末内）"); self.tabs.add(result,text="出力プレビュー")
+        self.show_source=tk.BooleanVar(value=False)
+        ttk.Checkbutton(source,text="元のセル値を画面に表示（端末内のみ）",variable=self.show_source,command=self.render_source).pack(anchor="w",pady=4)
+        source_grid=ttk.Frame(source);source_grid.pack(fill="both",expand=True)
+        self.source_table=ttk.Treeview(source_grid,show="headings",height=14)
+        sy=ttk.Scrollbar(source_grid,orient="vertical",command=self.source_table.yview)
+        sx=ttk.Scrollbar(source_grid,orient="horizontal",command=self.source_table.xview)
+        self.source_table.configure(yscrollcommand=sy.set,xscrollcommand=sx.set)
+        self.source_table.grid(row=0,column=0,sticky="nsew");sy.grid(row=0,column=1,sticky="ns");sx.grid(row=1,column=0,sticky="ew")
+        source_grid.rowconfigure(0,weight=1);source_grid.columnconfigure(0,weight=1)
+        ttk.Label(source,text="選択範囲の先頭30行。非表示行・列は除外。元データは出力しません。").pack(anchor="w")
         self.table=ttk.Treeview(fields,columns=("source","label","kind","pattern","keep","link"),show="headings",height=11)
         for k,n,w in [("source","列",45),("label","元見出し（端末内）",150),("kind","生成型",100),("pattern","ID形式",100),("keep","見出し保持",85),("link","連動グループ",100)]:
             self.table.heading(k,text=n); self.table.column(k,width=w,minwidth=35)
@@ -123,6 +134,7 @@ class StudioApp:
         ttk.Spinbox(edit,from_=0,to=1000,textvariable=self.blank_every,width=7).grid(row=5,column=1,sticky="w")
         self.preview_text=tk.Text(result,wrap="none",state="disabled",font=("Consolas",10))
         self.preview_text.pack(fill="both",expand=True)
+        self.preview_text.configure(takefocus=True)
         self.review=tk.BooleanVar()
         ttk.Checkbutton(result,text="出力全体を別途確認する必要があることを理解した",variable=self.review,command=self.refresh_save).pack(anchor="w",pady=5)
         self.status=tk.StringVar(value="架空のExcelで評価してください。実データは使用しないでください。")
@@ -276,6 +288,7 @@ class StudioApp:
     def reset(self):
         self.invalidate(); self.path=None; self.project=None; self.rules={}; self.approved_sheets=set()
         self.selection={}; self.header_depths={}; self.active=None
+        self.show_source.set(False);self.render_source()
         self.sheets.delete(0,"end"); self.table.delete(*self.table.get_children())
         self.range_var.set(""); self.keep_sheet.set(False)
         self.schema_btn.configure(state="disabled")
@@ -343,6 +356,19 @@ class StudioApp:
         self.sheets.selection_set(0); self.choose_sheet()
         self.schema_btn.configure(state="normal")
 
+    def render_source(self):
+        self.source_table.delete(*self.source_table.get_children())
+        if not self.active:
+            self.source_table.configure(columns=());return
+        cols=["row"]+[f"c{f.column}" for f in self.active.fields]
+        self.source_table.configure(columns=cols)
+        self.source_table.heading("row",text="行");self.source_table.column("row",width=48,stretch=False)
+        for f in self.active.fields:
+            key=f"c{f.column}";self.source_table.heading(key,text=get_column_letter(f.column));self.source_table.column(key,width=max(80,min(250,f.width*8)),stretch=False)
+        for row,values in self.active.preview:
+            shown=values if self.show_source.get() else tuple("●" if v else "" for v in values)
+            self.source_table.insert("","end",values=(row,*shown))
+
     def choose_sheet(self,event=None):
         if not self.project or not self.sheets.curselection(): return
         r=self.project.regions[self.sheets.curselection()[0]]; self.active=r
@@ -353,6 +379,7 @@ class StudioApp:
             self.table.insert("","end",iid=str(f.column),values=(get_column_letter(f.column),f.label,KINDS_JA[rule.kind],rule.pattern,"保持" if rule.approved_label else "一般化",rule.link))
         kids=self.table.get_children()
         if kids: self.table.selection_set(kids[0]); self.choose_field()
+        self.render_source()
 
     def choose_field(self,event=None):
         if not self.active or not self.table.selection(): return
@@ -421,7 +448,7 @@ class StudioApp:
             self.candidate=raw; self.report=report
             self.preview_text.configure(state="normal")
             self.preview_text.insert("1.0","\n".join(chunks)+"\n"+json.dumps(report,ensure_ascii=False,indent=2))
-            self.preview_text.configure(state="disabled"); self.tabs.select(1)
+            self.preview_text.configure(state="disabled"); self.tabs.select(2)
             self.status.set("候補生成・基本検査完了。プレビューは先頭10行です。全体の人手確認が必要です。")
         except Exception:
             messagebox.showerror("生成停止","規則、IDの容量、元情報との一致、生成行数を確認してください。")

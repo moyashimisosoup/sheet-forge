@@ -11,7 +11,7 @@ def main():
     pin=os.environ["SHEET_FORGE_CI_TEST_PIN"]
     metadata=update._signature(source)
     print("Synthetic signed fixture metadata:", {"product":metadata.get("product"), "version":metadata.get("version"), "pin_matches":metadata.get("pin")==pin},flush=True)
-    update._validate(source,pin,"0.1.1",lambda _:metadata)
+    update._validate(source,pin,update.VERSION,lambda _:metadata)
     with tempfile.TemporaryDirectory() as tmp:
         inbox=Path(tmp)
         candidate=inbox/source.name
@@ -25,7 +25,7 @@ def main():
             try:update.stage(candidate)
             except Exception:pass
             else:raise RuntimeError("Tampered signed package was accepted")
-        try:update._validate(source,"","0.1.1",update._signature)
+        try:update._validate(source,"",update.VERSION,update._signature)
         except update.UpdateError:pass
         else:raise RuntimeError("Unconfigured production trust accepted")
     print("Authenticode pin, stage, tamper rejection and empty-pin fail closed PASS")
