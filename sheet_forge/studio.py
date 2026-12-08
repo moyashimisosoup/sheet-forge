@@ -15,6 +15,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import range_boundaries
 from .audit import TextAudit
+from .styles import SafeStyle, capture, apply, height
 from .core import (ForgeError, MAX_ARCHIVE, MAX_ROWS, MAX_COLS, MAX_CELLS,
                    MAX_SHEETS, SAFE_FORMATS, KINDS, _kind, _value)
 
@@ -99,6 +100,8 @@ class Field:
     list_validation: bool = False
     retained_values: tuple = field(default=(),repr=False)
     retention_safe: bool = False
+    header_style: SafeStyle = field(default_factory=SafeStyle)
+    data_style: SafeStyle = field(default_factory=SafeStyle)
 
 @dataclass(frozen=True)
 class Region:
@@ -114,6 +117,8 @@ class Region:
     visible_rows: int = 0
     preview: tuple = field(default=(),repr=False)
     region_id: int = 0
+    header_heights: tuple[int,...] = ()
+    data_height: int = 15
 
     @property
     def key(self):
@@ -327,14 +332,16 @@ def load_project(path: Path, selections: dict[int,str | list[str]] | None = None
                     fields.append(Field(c,kind,fmt,pattern,width,label,bool(h.font.bold),align(h),border,
                                         bool(sample.font.bold) if sample else False,align(sample),count,numeric_id,bool(list_count),
                                         tuple(x.value for x in vals) if all(_retainable(x) for x in vals) else (),
-                                        all(_retainable(x) for x in vals)))
+                                        all(_retainable(x) for x in vals),capture(h,True),capture(sample)))
                     if label:
                         approved_header_positions.add((h.row,h.column))
                         headings.update(_tokens(label))
                 if fields:
                     regions.append(Region(idx,l,t,r,b,ws.title,tuple(fields),depth,tuple(sorted(merges)),
                                           sum(not (ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden) for j in range(leaf+1,b+1)),
-                                          tuple((j,tuple((str(ws.cell(j,f.column).value)[:160] if ws.cell(j,f.column).value is not None else "") for f in fields)) for j in range(t,min(b,t+29)+1) if not (ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden)),region_id))
+                                          tuple((j,tuple((str(ws.cell(j,f.column).value)[:160] if ws.cell(j,f.column).value is not None else "") for f in fields)) for j in range(t,min(b,t+29)+1) if not (ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden)),region_id,
+                                          tuple(height(ws.row_dimensions[j].height if j in ws.row_dimensions else None) for j in range(t,leaf+1)),
+                                          height(ws.row_dimensions[leaf+1].height if leaf+1 in ws.row_dimensions else None)))
                     headings.update(_tokens(ws.title))
                 else:
                     sensitive.update(_tokens(ws.title))
@@ -370,11 +377,14 @@ def load_project(path: Path, selections: dict[int,str | list[str]] | None = None
             wb.close()
 
 def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] | None = None,
-          approved_sheets: set[int] | None = None, *, preserve_coordinates: bool = False) -> tuple[bytes,dict]:
+          approved_sheets: set[int] | None = None, *, preserve_coordinates: bool = False,
+          region_rows: dict[int,int] | None = None, preserve_palette: bool = False) -> tuple[bytes,dict]:
     """Fresh workbook, explicit approvals only. No source data values copied."""
     if rows is not None and (type(rows) is not int or not 0<=rows<=1000):
         raise ForgeError("Synthetic row limit")
-    counts={r.key:(r.visible_rows if rows is None else rows) for r in project.regions}
+    region_rows=region_rows or {}
+    if not set(region_rows)<={r.key for r in project.regions} or any(type(n) is not int or not 0<=n<=1000 for n in region_rows.values()):raise ForgeError("Invalid region row count")
+    counts={r.key:region_rows.get(r.key,r.visible_rows if rows is None else rows) for r in project.regions}
     if any(not 0<=n<=1000 for n in counts.values()): raise ForgeError("Synthetic row limit")
     rules, approved_sheets = rules or {}, approved_sheets or set()
     keys = {(r.key,f.column) for r in project.regions for f in r.fields}
@@ -471,6 +481,12 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
             outcol=0
             header_start=positions[r.key]
             header_row = header_start+r.header_depth-1
+            for offset in range(r.header_depth):
+                row=header_start+offset
+                h=r.header_heights[offset] if offset<len(r.header_heights) else 15
+                ws.row_dimensions[row].height=max(ws.row_dimensions[row].height or 0,h)
+            for row in range(header_row+1,header_row+counts[r.key]+1):
+                ws.row_dimensions[row].height=max(ws.row_dimensions[row].height or 0,r.data_height)
             kept = 0
             mapping={}
             labels={}
@@ -506,12 +522,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                     approved_cells[(title,label_row,outcol)]=_normal(label)
                 labels[(label_row,outcol)]=label
                 cell = _literal(ws,label_row,outcol,label)
-                cell.font = Font(bold=f.bold,color="FFFFFF")
-                cell.fill = PatternFill("solid",fgColor="444444")
-                cell.alignment = Alignment(vertical="center",horizontal=f.align)
-                if f.border:
-                    side=Side(style="thin",color="A0A0A0")
-                    cell.border=Border(left=side,right=side,top=side,bottom=side)
+                apply(cell,f.header_style,preserve_palette,header=True)
                 dim=ws.column_dimensions[get_column_letter(outcol)]
                 dim.width=max(dim.width if len(layouts[r.sheet])>1 else 0,f.width)
                 if rule.kind=="retain":retained_columns+=1
@@ -520,7 +531,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                     if rule.kind=="blank" or (rule.blank_every and n%rule.blank_every==0):
                         cell=ws.cell(header_row+n,outcol)
                         cell.number_format=f.fmt
-                        cell.alignment=Alignment(horizontal=f.data_align)
+                        apply(cell,f.data_style,preserve_palette)
                         continue
                     pat=rule.pattern or "UUUU-DDDDDD"
                     if rule.kind=="id":
@@ -533,11 +544,12 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                     elif rule.kind=="retain":
                         v=f.retained_values[n-1]
                         retained_cells[(title,header_row+n,outcol)]=v
+                    elif rule.kind=="number" and f.fmt.endswith("%"):v=((n*7)%101)/100
+                    elif rule.kind=="number" and f.fmt in {"0.0","0.00","0.000","#,##0.00"}:v=((n*7)%101)+0.25
                     else: v=_value(rule.kind,n)
                     cell = _literal(ws,header_row+n,outcol,v)
                     cell.number_format = "yyyy-mm-dd" if rule.kind=="date" else f.fmt
-                    cell.font=Font(bold=f.data_bold)
-                    cell.alignment=Alignment(horizontal=f.data_align)
+                    apply(cell,f.data_style,preserve_palette)
                 if rule.kind=="category" and counts[r.key]:
                     formula='"'+",".join(f"Group-{i}" for i in range(1,(rule.category_count or f.category_count)+1))+'"'
                     if len(formula)<=255:
@@ -602,7 +614,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
     for title in expected:
         regs=[r for r in region_schema if r["sheet_name"]==title]
         output_schema.append({**regs[0],"regions":regs} if len(regs)==1 else {"sheet_name":title,"regions":regs,"fields":[f for r in regs for f in r["fields"]]})
-    return raw,{"status":"review_required","sheets":len(expected),"regions":len(region_schema),"requested_rows":rows,"generated_rows":list(counts.values()),"preserve_coordinates":preserve_coordinates,
+    return raw,{"status":"review_required","sheets":len(expected),"regions":len(region_schema),"requested_rows":rows,"generated_rows":list(counts.values()),"preserve_coordinates":preserve_coordinates,"approximate_palette":preserve_palette,
                 "output_schema":{"schema_version":2,"status":"review_required","sheets":output_schema},
                 "retained_columns":retained_columns,"retained_cells":len(retained_cells),
                 "checks":["fresh_workbook","zip_allowlist","relationship_and_content_type_audit","reopened","normalized_exact_and_bounded_substring_collision"],

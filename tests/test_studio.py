@@ -235,3 +235,35 @@ class StudioTests(unittest.TestCase):
         project.regions=(replace(r,fields=(replace(r.fields[0],label="Sample-0001"),r.fields[1])),)
         project.headings.add("sample-0001")
         with self.assertRaises(ForgeError):build(project,1,{(1,2):Rule("id",approved_label=True),(1,3):Rule("text")})
+
+    def test_safe_styles_and_region_counts(self):
+        from openpyxl.styles import Font,PatternFill,Alignment,Border,Side
+        p=self.p.parent/"styles.xlsx"
+        w=Workbook();s=w.active
+        s["A1"]="点数";s["A2"]=0.5
+        s["A1"].font=Font(name="SyntheticSecretFont",size=18,bold=True,italic=True,color="FFFFFF")
+        s["A1"].fill=PatternFill("solid",fgColor="1F4E78")
+        s["A1"].alignment=Alignment(horizontal="center",wrap_text=True)
+        s["A2"].border=Border(bottom=Side(style="double",color="FF0000"))
+        s["A2"].number_format="0.00%"
+        s.row_dimensions[1].height=32;s.row_dimensions[2].height=24
+        s["C1"]="備考";s["C2"]="SyntheticNote"
+        w.save(p);w.close()
+        project=load_project(p,{1:["A1:A2","C1:C2"]})
+        r1,r2=project.regions
+        raw,report=build(project,3,region_rows={r1.key:2,r2.key:4},preserve_coordinates=True,preserve_palette=True)
+        w=load_workbook(io.BytesIO(raw));s=w.active
+        self.assertEqual(s["A1"].font.name,"Calibri")
+        self.assertEqual(s["A1"].font.sz,18)
+        self.assertTrue(s["A1"].font.italic)
+        self.assertTrue(s["A1"].alignment.wrap_text)
+        self.assertEqual(s["A1"].fill.fgColor.rgb[-6:],"1F4E78")
+        self.assertEqual(s["A2"].border.bottom.style,"double")
+        self.assertEqual(s["A2"].number_format,"0.00%")
+        self.assertAlmostEqual(s["A2"].value,.07)
+        self.assertEqual(s.row_dimensions[1].height,32)
+        self.assertEqual(s.row_dimensions[2].height,24)
+        self.assertEqual(report["generated_rows"],[2,4])
+        self.assertEqual(s["C5"].value,"Sample-0004")
+        w.close()
+        with self.assertRaises(ForgeError):build(project,1,region_rows={999:1})

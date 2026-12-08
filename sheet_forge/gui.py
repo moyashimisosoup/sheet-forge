@@ -39,6 +39,7 @@ class StudioApp:
         self.approved_sheets = set()
         self.selection = {}
         self.header_depths = {}
+        self.region_rows = {}
         self.candidate = None
         self.report = None
         self.active = None
@@ -70,6 +71,7 @@ class StudioApp:
         self.rows.trace_add("write",lambda *_:self.invalidate())
         self.same_rows=tk.BooleanVar(value=False)
         ttk.Checkbutton(tools,text="元の行数",variable=self.same_rows,command=self.invalidate).pack(side="left",padx=4)
+        self.palette=tk.BooleanVar(value=False)
         self.coordinates=tk.BooleanVar(value=True)
         ttk.Checkbutton(tools,text="セル位置を維持",variable=self.coordinates,command=self.invalidate).pack(side="left",padx=8)
         ttk.Button(tools,text="生成プレビュー",command=self.preview).pack(side="right")
@@ -92,6 +94,11 @@ class StudioApp:
         ttk.Spinbox(left,from_=1,to=5,textvariable=self.depth_var,width=6).pack(anchor="w")
         ttk.Button(left,text="範囲を再解析",command=self.reselect).pack(fill="x",pady=5)
         ttk.Button(left,text="表を追加・選択",command=self.edit_layout).pack(fill="x",pady=3)
+        ttk.Label(left,text="表ごとの行数（空欄=共通設定）").pack(anchor="w",pady=(8,0))
+        self.region_count=tk.StringVar()
+        ttk.Entry(left,textvariable=self.region_count,width=8).pack(anchor="w")
+        ttk.Button(left,text="表の行数を適用",command=self.apply_region_count).pack(fill="x",pady=3)
+        ttk.Checkbutton(left,text="配色を近似再現",variable=self.palette,command=self.invalidate).pack(anchor="w")
         self.keep_sheet=tk.BooleanVar()
         ttk.Checkbutton(left,text="元シート名を保持（要確認）",variable=self.keep_sheet,command=self.sheet_approval).pack(anchor="w")
         self.tabs=ttk.Notebook(center); self.tabs.pack(fill="both",expand=True)
@@ -288,7 +295,7 @@ class StudioApp:
 
     def reset(self):
         self.invalidate(); self.path=None; self.project=None; self.rules={}; self.approved_sheets=set()
-        self.selection={}; self.header_depths={}; self.active=None
+        self.selection={}; self.header_depths={}; self.region_rows={}; self.active=None
         self.show_source.set(False);self.render_source()
         self.sheets.delete(0,"end"); self.table.delete(*self.table.get_children())
         self.range_var.set(""); self.keep_sheet.set(False)
@@ -326,7 +333,7 @@ class StudioApp:
         try:
             candidate=self.manual_layout(self.path)
             if candidate is not None:
-                self.invalidate();self.project=candidate;self.rules={};self.approved_sheets=set();self.show_source.set(False);self.populate()
+                self.invalidate();self.project=candidate;self.rules={};self.approved_sheets=set();self.region_rows={};self.show_source.set(False);self.populate()
                 self.status.set("表範囲を更新しました。保持承認・生成規則はリセットしました。")
         finally:self.input_busy=False
 
@@ -389,6 +396,7 @@ class StudioApp:
         if not self.project or not self.sheets.curselection(): return
         r=self.project.regions[self.sheets.curselection()[0]]; self.active=r
         self.range_var.set(self.selection[r.key]); self.depth_var.set(str(r.header_depth)); self.keep_sheet.set(r.sheet in self.approved_sheets)
+        self.region_count.set(str(self.region_rows[r.key]) if r.key in self.region_rows else "")
         self.table.delete(*self.table.get_children())
         for f in r.fields:
             rule=self.rules.get((r.key,f.column),Rule(f.kind,f.pattern))
@@ -435,6 +443,18 @@ class StudioApp:
             self.table.selection_set(str(col)); self.table.see(str(col)); self.choose_field()
         self.status.set("規則を適用しました。")
 
+    def apply_region_count(self):
+        if not self.active:return
+        try:
+            value=self.region_count.get().strip()
+            if value:
+                n=int(value)
+                if not 0<=n<=1000:raise ValueError()
+                self.region_rows[self.active.key]=n
+            else:self.region_rows.pop(self.active.key,None)
+            self.invalidate();self.status.set("表の行数を更新しました。")
+        except ValueError:messagebox.showerror("行数","0〜1000、または空欄を指定してください。")
+
     def sheet_approval(self):
         if not self.active: return
         if self.keep_sheet.get():
@@ -454,14 +474,14 @@ class StudioApp:
             new=load_project(self.path,chosen,depths)
         except Exception:
             messagebox.showerror("範囲エラー","範囲・非表示・結合セルを確認してください。"); return
-        self.invalidate(); self.project=new; self.rules={}; self.approved_sheets=set(); self.populate()
+        self.invalidate(); self.project=new; self.rules={}; self.approved_sheets=set(); self.region_rows={}; self.populate()
         self.status.set("範囲を更新しました。安全のためすべての保持承認・規則をリセットしました。")
 
     def preview(self):
         if not self.project: return
         self.invalidate()
         try:
-            raw,report=build(self.project,None if self.same_rows.get() else int(self.rows.get()),self.rules,self.approved_sheets,preserve_coordinates=self.coordinates.get())
+            raw,report=build(self.project,None if self.same_rows.get() else int(self.rows.get()),self.rules,self.approved_sheets,preserve_coordinates=self.coordinates.get(),region_rows=self.region_rows,preserve_palette=self.palette.get())
             w=load_workbook(io.BytesIO(raw),read_only=True,data_only=False)
             try:
                 chunks=[]

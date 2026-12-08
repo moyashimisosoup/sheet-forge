@@ -83,12 +83,12 @@ foreach($p in @($canary,$inbox,$outside)){$hashes[$p]=(Get-FileHash -LiteralPath
 Invoke-Setup $SetupA $unknown 'desktopicon' 'reject-occupied' $false
 Invoke-Setup $SetupA $data 'desktopicon' 'reject-data' $false
 Invoke-Setup $SetupA $target 'desktopicon,startup' 'initial' $true
-$a=Join-Path $target 'versions\0.1.2\SheetForge.exe'
-$b=Join-Path $target 'versions\0.1.3\SheetForge.exe'
+$a=Join-Path $target 'versions\0.1.3\SheetForge.exe'
+$b=Join-Path $target 'versions\0.1.4\SheetForge.exe'
 $launcher=Join-Path $target 'SheetForgeLauncher.exe'
 Smoke $launcher
 Smoke $a
-if((Get-ItemProperty $key).Version -ne '0.1.2'){throw 'Initial registration incorrect'}
+if((Get-ItemProperty $key).Version -ne '0.1.3'){throw 'Initial registration incorrect'}
 Assert-Link $menuLink $launcher
 Assert-Link $desktopLink $launcher
 Assert-Link $startupLink $launcher
@@ -101,8 +101,8 @@ Invoke-Setup $SetupA $target 'desktopicon' 'reject-same' $false
 Invoke-Setup $SetupB $target 'desktopicon' 'upgrade' $true
 Smoke $launcher
 Smoke $b
-if((Get-ItemProperty $key).Version -ne '0.1.3'){throw 'Upgrade registration incorrect'}
-if((Get-ItemProperty $key).PreviousVersion -ne '0.1.2'){throw 'Previous version not preserved'}
+if((Get-ItemProperty $key).Version -ne '0.1.4'){throw 'Upgrade registration incorrect'}
+if((Get-ItemProperty $key).PreviousVersion -ne '0.1.3'){throw 'Previous version not preserved'}
 Assert-Link $menuLink $launcher
 Assert-Link $desktopLink $launcher
 if(Test-Path $startupLink){throw 'Deselected startup link remains'}
@@ -110,17 +110,17 @@ if((Get-FileHash $a).Hash -ne $oldHash){throw 'Old version changed'}
 Smoke $a
 Invoke-Setup $SetupA $target 'desktopicon' 'reject-downgrade' $false
 # A missing staged candidate must not change active pointer.
-Set-ItemProperty $key PendingVersion '0.1.4'
+Set-ItemProperty $key PendingVersion '0.1.5'
 $p=Start-Process -FilePath $launcher -ArgumentList '--activate' -Wait -PassThru
-if($p.ExitCode -eq 0 -or (Get-ItemProperty $key).Version -ne '0.1.3'){throw 'Failed activation changed active version'}
+if($p.ExitCode -eq 0 -or (Get-ItemProperty $key).Version -ne '0.1.4'){throw 'Failed activation changed active version'}
 Remove-ItemProperty $key PendingVersion
 # Repair from a missing active EXE. No unattended modal GUI.
 Rename-Item -LiteralPath $b -NewName 'SheetForge.disabled'
 try {
   $p=Start-Process -FilePath $launcher -ArgumentList '--repair' -Wait -PassThru
-  if($p.ExitCode -ne 0 -or (Get-ItemProperty $key).Version -ne '0.1.2'){throw 'Previous-version recovery failed'}
+  if($p.ExitCode -ne 0 -or (Get-ItemProperty $key).Version -ne '0.1.3'){throw 'Previous-version recovery failed'}
   Smoke $launcher
-  if((Get-ItemProperty $key).VersionRank -ne 103){throw 'High water version rank lost'}
+  if((Get-ItemProperty $key).VersionRank -ne 104){throw 'High water version rank lost'}
 } finally {
   Rename-Item -LiteralPath (Join-Path (Split-Path $b) 'SheetForge.disabled') -NewName 'SheetForge.exe'
 }
