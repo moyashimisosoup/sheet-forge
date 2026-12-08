@@ -45,6 +45,9 @@ WizardStyle=modern
 VersionInfoVersion={#AppVersion}.0
 VersionInfoProductName=Sheet Forge
 VersionInfoProductVersion={#AppVersion}.0
+VersionInfoProductTextVersion={#AppVersion}.0
+VersionInfoTextVersion={#AppVersion}.0
+VersionInfoCompany=Sheet Forge
 VersionInfoDescription=Sheet Forge Setup
 #ifdef SignedBuild
 SignTool=sheetforge

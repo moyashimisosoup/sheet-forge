@@ -171,8 +171,12 @@ def _validate(path, pin, current, verifier):
     if not m or version_tuple(m.group(1))<=version_tuple(current):
         raise UpdateError("Not a newer supported update")
     data=verifier(path)
-    if data.get("pin")!=pin or data.get("product")!="Sheet Forge" or data.get("version")!=m.group(1):
-        raise UpdateError("Signer, product or version mismatch")
+    if data.get("pin")!=pin:
+        raise UpdateError("Signer pin mismatch")
+    if data.get("product")!="Sheet Forge":
+        raise UpdateError("Product name mismatch")
+    if data.get("version")!=m.group(1):
+        raise UpdateError("Product version mismatch")
 
 def stage(path: Path):
     """Copy selected local candidate to app-owned staging; fail closed."""

@@ -9,7 +9,9 @@ from sheet_forge import update
 def main():
     source=Path(sys.argv[1]).resolve()
     pin=os.environ["SHEET_FORGE_CI_TEST_PIN"]
-    update._validate(source,pin,"0.1.1",update._signature)
+    metadata=update._signature(source)
+    print("Synthetic signed fixture metadata:", {"product":metadata.get("product"), "version":metadata.get("version"), "pin_matches":metadata.get("pin")==pin},flush=True)
+    update._validate(source,pin,"0.1.1",lambda _:metadata)
     with tempfile.TemporaryDirectory() as tmp:
         inbox=Path(tmp)
         candidate=inbox/source.name
