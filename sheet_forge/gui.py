@@ -5,6 +5,7 @@ import json
 import threading
 import queue
 import os
+import webbrowser
 from dataclasses import replace
 import tkinter as tk
 import tkinter.font as tkfont
@@ -16,7 +17,7 @@ from openpyxl.utils import get_column_letter
 from sheet_forge.studio import load_project, scan_layouts, build, Rule
 from sheet_forge.privacy import notices,build_protected,standard_rules
 from sheet_forge.version import VERSION, TRUSTED_SIGNER_SHA256
-from sheet_forge import update, private_feed
+from sheet_forge import update, private_feed, evaluation_feed
 from sheet_forge.launcher import signal_ready
  
 KINDS_JA = {"name":"氏名","kana":"フリガナ","email":"メール","phone":"電話",
@@ -72,9 +73,10 @@ class StudioApp:
         self.auto_check=tk.BooleanVar(value=update.auto_enabled())
         self.online_check=tk.BooleanVar(value=update.online_enabled())
         menu=tk.Menu(root); um=tk.Menu(menu,tearoff=False)
-        um.add_command(label="オンライン更新を確認",command=self.check_online)
+        um.add_command(label="最新版を確認",command=self.check_online)
+        um.add_command(label="評価版の配布ページを開く",command=self.open_evaluation_page)
         um.add_command(label="更新を確認（ローカル）",command=self.check_update)
-        um.add_checkbutton(label="オンライン自動確認（GitHub認証済み端末）",variable=self.online_check,command=self.change_online)
+        um.add_checkbutton(label="自動で最新版を確認（GitHub CLI認証済み端末）",variable=self.online_check,command=self.change_online)
         um.add_command(label="更新フォルダーを開く",command=self.open_updates)
         um.add_checkbutton(label="起動時・待機時に更新候補を自動確認",variable=self.auto_check,command=self.change_auto)
         menu.add_cascade(label="更新",menu=um); root.configure(menu=menu)
@@ -96,7 +98,9 @@ class StudioApp:
         ttk.Label(card,text="Excelから開発用サンプルを作る",style="Heading.TLabel").pack(anchor="w",pady=(0,12))
         ttk.Label(card,text="1. Excelを選ぶ   2. 項目名・型を確認する   3. ダミーExcelを保存する",wraplength=680).pack(anchor="w",pady=4)
         ttk.Label(card,text="元のExcelは変更しません。セル値は新しい架空データへ置き換えます。",wraplength=680).pack(anchor="w",pady=4)
-        ttk.Button(card,text="Excelを選択",style="Primary.TButton",command=self.open).pack(anchor="w",pady=18)
+        actions=ttk.Frame(card);actions.pack(fill="x",pady=18)
+        ttk.Button(actions,text="Excelを選択",style="Primary.TButton",command=self.open).pack(side="left")
+        ttk.Button(actions,text="最新版を確認",command=self.check_online).pack(side="left",padx=10)
         ttk.Label(card,text="評価版：機密実データを使わず、同梱の架空帳票で検収してください。",style="Hint.TLabel",wraplength=660).pack(anchor="w")
         analysis=self.pages[1]
         tools=ttk.Frame(analysis,padding=(0,0,0,8));tools.pack(fill="x")
@@ -319,12 +323,21 @@ class StudioApp:
             self.online_check.set(False)
             messagebox.showerror("更新設定","設定を保存できません。")
 
+    def open_evaluation_page(self,url=None):
+        if self.project is not None or self.update_busy or self.input_busy:
+            messagebox.showinfo("更新","Excelを閉じて「最初から」に戻ってください。");return
+        # Only a fixed Actions page or a typed, validated CI artifact URL.
+        target=evaluation_feed.RUNS_URL if url is None else url
+        if target!=evaluation_feed.RUNS_URL and not target.startswith("https://github.com/"+private_feed.REPO+"/actions/runs/"):
+            return
+        if not messagebox.askyesno("配布ページ","ブラウザーでPrivate GitHubの配布ページを開きます。moyashimisosoupでログインしてください。評価版は手動でSetupを実行します。よろしいですか？"):return
+        try:
+            if not webbrowser.open(target,new=2):raise RuntimeError()
+        except Exception:messagebox.showerror("更新","ブラウザーを開けませんでした。")
+
     def check_online(self, automatic=False):
         if self.project is not None or self.update_busy or self.input_busy:
             if not automatic: messagebox.showinfo("更新","作業を保存し、リセットしてください。")
-            return
-        if not update.installed():
-            if not automatic: messagebox.showinfo("更新","インストール済みの現行版から使用してください。")
             return
         if not automatic and not self.online_check.get():
             if not messagebox.askyesno("更新通信","GitHub CLIの既存認証を使って更新情報を取得しますか？ Excel情報は送信しません。"): return
@@ -332,7 +345,11 @@ class StudioApp:
         self.status.set("オンライン更新を確認しています…")
         q=queue.Queue()
         def worker():
-            try: q.put((True,private_feed.check()))
+            try:
+                # Unsigned evaluation builds cannot apply signed updates until a pin is installed.
+                candidate=private_feed.check() if TRUSTED_SIGNER_SHA256 else None
+                if candidate is not None:q.put((True,candidate))
+                else:q.put((True,evaluation_feed.check()))
             except Exception:q.put((False,None))
         def poll():
             try:ok,c=q.get_nowait()
@@ -340,13 +357,22 @@ class StudioApp:
                 self.root.after(100,poll);return
             self.update_busy=False
             if not ok:
-                self.status.set("更新確認不可。GitHub CLIの導入・認証・通信を確認してください。")
+                self.status.set("自動確認不可。GitHub CLIの導入・認証を確認してください。")
+                if not automatic and messagebox.askyesno("最新版の確認","GitHub CLIで確認できませんでした。ブラウザーで配布ページを確認しますか？"):
+                    self.open_evaluation_page()
                 return
             self.online_candidate=c
             if c is None:
-                self.status.set("新しい配布版はありません。");return
+                self.status.set("確認範囲に新しい配布版はありません。")
+                if not automatic:messagebox.showinfo("最新版の確認",f"現在 v{VERSION}。確認範囲内に新しい配布版はありません。")
+                return
             self.status.set(f"更新候補 {c.version} が見つかりました。")
             if automatic:return
+            if isinstance(c,evaluation_feed.Evaluation):
+                self.status.set(f"評価版 v{c.version} を取得できます。署名未整備のため手動更新です。")
+                self.open_evaluation_page(c.url);return
+            if not update.installed():
+                messagebox.showinfo("更新","インストール済みの現行版から署名付き更新を適用してください。");return
             if not TRUSTED_SIGNER_SHA256:
                 messagebox.showwarning("更新保留","署名の信頼設定が未整備です。更新の取得・適用は保留します。");return
             if messagebox.askyesno("更新確認",f"v{c.version} を取得し署名を確認して更新しますか？"):
@@ -355,7 +381,7 @@ class StudioApp:
         self.root.after(100,poll)
 
     def download_online(self,c):
-        if self.project is not None or self.update_busy or self.input_busy:return
+        if self.project is not None or self.update_busy or self.input_busy or not isinstance(c,private_feed.Candidate):return
         self.update_busy=True
         q=queue.Queue()
         self.status.set("更新ファイルを取得・検証しています…")

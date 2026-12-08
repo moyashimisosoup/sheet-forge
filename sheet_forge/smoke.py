@@ -93,5 +93,12 @@ def run():
             with patch("sheet_forge.gui.messagebox.askyesno",return_value=False):app.preview()
             assert app.candidate is None and app.page==1
             app.reset()
+            from sheet_forge.evaluation_feed import Evaluation
+            with patch("sheet_forge.gui.messagebox.askyesno",return_value=True),patch("sheet_forge.gui.webbrowser.open",return_value=True) as browser,patch("sheet_forge.gui.messagebox.showinfo"):
+                app.open_evaluation_page(Evaluation("0.1.9",123,234,"a"*64).url)
+                assert browser.call_count==1
+                app.open_project(p);app.open_evaluation_page()
+                assert browser.call_count==1
+            app.reset()
         finally:
             root.destroy()

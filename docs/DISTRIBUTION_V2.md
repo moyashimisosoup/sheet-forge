@@ -10,3 +10,6 @@ v0.1.0のSetup lifecycle CI 47946288931 全ジョブ成功。今回: stable laun
 
 ## 最終配布ゲート（v0.1.4後）
 App Factory main 2482399d6a0a524c89750f67cf34f7531ff8ffeb の評価キット・adapter契約・受入条件を照合。既存のApp ID/Setup契約、Private gh CLI経路と旧版復帰を維持する。共通ソースは未転載（権利と実アプリ移行は別承認）。実用署名にはWindows Authenticode Valid、固定証明書SHA256、製品/数値版、タイムスタンプ証明書の存在を要求する。後者は完全なtimestamp policyではない。CI専用の一時鍵は製品のstage/launchでは拒否し、CIだけ内部関数で真正性/破損拒否を別検査。版成分は0〜99に制限してinstaller rankと一致。署名workflowは明示dispatch、本人確認済み正確なmain SHA・非機密検収参照、Private確認、同じSHAのmain push CI全3ジョブとWindows通信遮断・Setup lifecycle成功、pin、保護environmentを要求。参照の入力は実地検収を自動的に証明しない。PFX adapterはprovider選択/権利/保護environmentの承認後のみ。秘密値・証明書をこのチャットに送らない。
+
+## v0.1.8 評価版の更新入口
+Releasesが空でpin未設定の間も、入力画面・更新メニューから最新版を確認できるようにする。既存のGitHub CLI認証で固定Private repo/test.ymlの直近3成功runを調べ、同一repoのmain pushまたは承認された開発ブランチPR、成功状態、artifact名/版/期限/サイズ/digest/run紐付を検査。評価版はブラウザーでartifactを取得し、利用者が別途Setupを実行する。未署名自動適用、署名ゲート緩和、トークン取得は行わない。CLI未導入/認証失敗時は固定Actionsページへの明示確認付き入口。自動確認は既定OFF・Excel未ロード時のみ。実際のPrivate認証接続は実機検収。正式署名済みReleasesが使用可能な場合は既存の署名付きstageを優先する。
