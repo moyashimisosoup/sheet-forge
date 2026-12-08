@@ -1,4 +1,6 @@
 import sys
+from sheet_forge.dpi import configure_dpi
+configure_dpi()
 from sheet_forge.gui import main
 from sheet_forge.version import VERSION
 

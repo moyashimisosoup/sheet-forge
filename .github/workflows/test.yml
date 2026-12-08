@@ -70,17 +70,17 @@ jobs:
           $launcher=(Resolve-Path launcher-dist/SheetForgeLauncher.exe).Path
           $src=(Resolve-Path dist/SheetForge).Path
           $out=(Resolve-Path setup-dist).Path
-          & $compiler "/DPublishDir=$src" "/DLauncherFile=$launcher" "/DOutputDirPath=$out" '/DAppVersion=0.1.5' '/DVersionRank=105' installer/SheetForge.iss
+          & $compiler "/DPublishDir=$src" "/DLauncherFile=$launcher" "/DOutputDirPath=$out" '/DAppVersion=0.1.6' '/DVersionRank=106' installer/SheetForge.iss
           if($LASTEXITCODE -ne 0){throw 'Setup compile failed'}
           $original=Get-Content sheet_forge/version.py -Raw
           try {
-            $original.Replace('VERSION = "0.1.5"','VERSION = "0.1.6"') | Set-Content sheet_forge/version.py -Encoding utf8
+            $original.Replace('VERSION = "0.1.6"','VERSION = "0.1.7"') | Set-Content sheet_forge/version.py -Encoding utf8
             python -m PyInstaller --noconfirm --clean --windowed --onedir --name SheetForge --distpath fixture-dist --workpath fixture-build run_sheet_forge.py
             if($LASTEXITCODE -ne 0){throw 'Fixture build failed'}
           } finally { $original | Set-Content sheet_forge/version.py -Encoding utf8 }
           $fixture=(Resolve-Path fixture-dist/SheetForge).Path
           $fo=(Resolve-Path setup-fixture).Path
-          & $compiler "/DPublishDir=$fixture" "/DLauncherFile=$launcher" "/DOutputDirPath=$fo" '/DAppVersion=0.1.6' '/DVersionRank=106' installer/SheetForge.iss
+          & $compiler "/DPublishDir=$fixture" "/DLauncherFile=$launcher" "/DOutputDirPath=$fo" '/DAppVersion=0.1.7' '/DVersionRank=107' installer/SheetForge.iss
           if($LASTEXITCODE -ne 0){throw 'Fixture setup compile failed'}
       - name: Sign synthetic upgrade fixture with ephemeral CI certificate
         timeout-minutes: 3
@@ -101,16 +101,16 @@ jobs:
           $env:SHEET_FORGE_SIGN_MODE='ci'
           $env:SHEET_FORGE_SIGN_THUMBPRINT=$cert.Thumbprint
           $env:SHEET_FORGE_EXPECTED_PIN=$pin
-          ./installer/sign-file.ps1 -File setup-fixture/SheetForge-Setup-0.1.6.exe
+          ./installer/sign-file.ps1 -File setup-fixture/SheetForge-Setup-0.1.7.exe
           "SHEET_FORGE_CI_TEST_PIN=$pin" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Inspect signed synthetic setup version resources
         shell: pwsh
         run: |
-          $v=[Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path setup-fixture/SheetForge-Setup-0.1.6.exe).Path)
+          $v=[Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path setup-fixture/SheetForge-Setup-0.1.7.exe).Path)
           Write-Host "Product=[$($v.ProductName)] ProductVersion=[$($v.ProductVersion)] ProductParts=[$($v.ProductMajorPart).$($v.ProductMinorPart).$($v.ProductBuildPart).$($v.ProductPrivatePart)] FileParts=[$($v.FileMajorPart).$($v.FileMinorPart).$($v.FileBuildPart).$($v.FilePrivatePart)]"
       - name: Verify per-user setup lifecycle with synthetic data
         shell: pwsh
-        run: ./installer/verify.ps1 -SetupA setup-dist/SheetForge-Setup-0.1.5.exe -SetupB setup-fixture/SheetForge-Setup-0.1.6.exe
+        run: ./installer/verify.ps1 -SetupA setup-dist/SheetForge-Setup-0.1.6.exe -SetupB setup-fixture/SheetForge-Setup-0.1.7.exe
       - name: Remove isolated CI signing certificate
         if: always()
         shell: pwsh
@@ -127,16 +127,16 @@ jobs:
       - name: Hash evaluation setup
         shell: pwsh
         run: |
-          $exe=Get-Item setup-dist/SheetForge-Setup-0.1.5.exe
+          $exe=Get-Item setup-dist/SheetForge-Setup-0.1.6.exe
           $hash=(Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $fixture=Get-Item setup-dist/SheetForge-synthetic-acceptance.xlsx
           $fixtureHash=(Get-FileHash $fixture.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText((Join-Path $exe.DirectoryName 'SETUP-SHA256.txt'),"$hash  $($exe.Name)"+[Environment]::NewLine+"$fixtureHash  $($fixture.Name)"+[Environment]::NewLine)
-          @{app="APP-037";version="0.1.5";channel="evaluation";commit=$env:GITHUB_SHA;run=$env:GITHUB_RUN_ID;setup_sha256=$hash;fixture_sha256=$fixtureHash;signature="unsigned evaluation";real_data_approved=$false} | ConvertTo-Json | Set-Content setup-dist/BUILD-INFO.json -Encoding utf8
+          @{app="APP-037";version="0.1.6";channel="evaluation";commit=$env:GITHUB_SHA;run=$env:GITHUB_RUN_ID;setup_sha256=$hash;fixture_sha256=$fixtureHash;signature="unsigned evaluation";real_data_approved=$false} | ConvertTo-Json | Set-Content setup-dist/BUILD-INFO.json -Encoding utf8
           Write-Host "Signature status: $((Get-AuthenticodeSignature -LiteralPath $exe.FullName).Status)"
       - uses: actions/upload-artifact@v4
         with:
-          name: SheetForge-0.1.5-evaluation-setup
+          name: SheetForge-0.1.6-evaluation-setup
           path: setup-dist/
           if-no-files-found: error
           retention-days: 30

@@ -22,10 +22,11 @@ def run():
             app=StudioApp(root)
             with patch('sheet_forge.gui.messagebox.showerror',side_effect=RuntimeError('GUI error')):
                 app.open_project(p)
-            if not app.project:
+            if not app.project or app.page!=1:
                 raise RuntimeError("Load failed")
+            assert all(r.approved_label for r in app.rules.values())
             app.rows.set("3")
-            with patch('sheet_forge.gui.messagebox.showerror',side_effect=RuntimeError('GUI error')):
+            with patch('sheet_forge.gui.messagebox.showerror',side_effect=RuntimeError('GUI error')),patch('sheet_forge.gui.messagebox.askyesno',return_value=True):
                 app.preview()
             if app.candidate is None or app.report["status"]!="review_required":
                 raise RuntimeError("Preview failed")
@@ -37,7 +38,7 @@ def run():
             save_candidate(app.candidate,dest)
             result=load_workbook(dest)
             try:
-                assert result.active["B3"].value=="Field_002"
+                assert result.active["B3"].value=="氏名"
                 assert result.active["C4"].value=="AA-0000"
             finally:
                 result.close()
@@ -63,21 +64,29 @@ def run():
             app.region_count.set("4");app.apply_region_count()
             app.same_rows.set(True)
             app.category_count.set("4");app.kind.set("選択肢");app.apply()
-            with patch("sheet_forge.gui.messagebox.showerror",side_effect=RuntimeError("GUI multi preview error")):
+            with patch("sheet_forge.gui.messagebox.showerror",side_effect=RuntimeError("GUI multi preview error")),patch("sheet_forge.gui.messagebox.askyesno",return_value=True):
                 app.preview()
             assert app.candidate and app.report["regions"]==3
             assert app.report["generated_rows"]==[2,4,1]
             assert app.report["sheets"]==1
-            assert "SyntheticChoiceOne" not in app.preview_text.get("1.0","end")
-            assert "Group-4" in app.preview_text.get("1.0","end")
+            assert app.page==2
+            app.output_choice.current(1);app.render_output()
+            shown=str([app.output_table.item(i,"values") for i in app.output_table.get_children()])
+            assert "SyntheticChoiceOne" not in shown
+            assert "Group-4" in shown
+            assert "schema_version" not in shown
             app.reset()
-            assert not app.show_source.get() and not app.source_table.get_children()
+            assert app.page==0 and not app.show_source.get() and not app.source_table.get_children()
+            assert not app.output_table.get_children()
             app.open_project(p)
             app.table.selection_set(app.table.get_children());app.kind.set("数値");app.parameters.set("1,3,0");app.keep.set(False);app.apply()
             assert len(app.rules)==2 and all(r.kind=="number" for r in app.rules.values())
             with patch("sheet_forge.gui.messagebox.askyesno",return_value=True):app.batch_labels(True)
             assert all(r.approved_label for r in app.rules.values())
             app.batch_labels(False);assert not any(r.approved_label for r in app.rules.values())
+            app.default_headers.set(True);app.change_header_defaults();assert all(r.approved_label for r in app.rules.values())
+            with patch("sheet_forge.gui.messagebox.askyesno",return_value=False):app.preview()
+            assert app.candidate is None and app.page==1
             app.reset()
         finally:
             root.destroy()
