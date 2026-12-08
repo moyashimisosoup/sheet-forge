@@ -11,7 +11,7 @@ from pathlib import Path
 from sheet_forge.core import save_candidate, KINDS
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
-from sheet_forge.studio import load_project, build, Rule
+from sheet_forge.studio import load_project, scan_layouts, build, Rule
 from sheet_forge.version import VERSION, TRUSTED_SIGNER_SHA256
 from sheet_forge import update, private_feed
 from sheet_forge.launcher import signal_ready
@@ -37,6 +37,7 @@ class StudioApp:
         self.rules = {}
         self.approved_sheets = set()
         self.selection = {}
+        self.header_depths = {}
         self.candidate = None
         self.report = None
         self.active = None
@@ -66,6 +67,8 @@ class StudioApp:
         self.rows=tk.StringVar(value="10")
         ttk.Spinbox(tools,from_=0,to=1000,textvariable=self.rows,width=7).pack(side="left")
         self.rows.trace_add("write",lambda *_:self.invalidate())
+        self.same_rows=tk.BooleanVar(value=False)
+        ttk.Checkbutton(tools,text="元の行数",variable=self.same_rows,command=self.invalidate).pack(side="left",padx=4)
         self.coordinates=tk.BooleanVar(value=True)
         ttk.Checkbutton(tools,text="セル位置を維持",variable=self.coordinates,command=self.invalidate).pack(side="left",padx=8)
         ttk.Button(tools,text="生成プレビュー",command=self.preview).pack(side="right")
@@ -83,6 +86,9 @@ class StudioApp:
         self.range_var=tk.StringVar()
         ttk.Label(left,text="範囲（例 B3:F20）").pack(anchor="w")
         ttk.Entry(left,textvariable=self.range_var).pack(fill="x")
+        self.depth_var=tk.StringVar(value="1")
+        ttk.Label(left,text="見出しの行数 (1〜5)").pack(anchor="w",pady=(6,0))
+        ttk.Spinbox(left,from_=1,to=5,textvariable=self.depth_var,width=6).pack(anchor="w")
         ttk.Button(left,text="範囲を再解析",command=self.reselect).pack(fill="x",pady=5)
         self.keep_sheet=tk.BooleanVar()
         ttk.Checkbutton(left,text="元シート名を保持（要確認）",variable=self.keep_sheet,command=self.sheet_approval).pack(anchor="w")
@@ -105,6 +111,9 @@ class StudioApp:
         ttk.Entry(edit,textvariable=self.link,width=14).grid(row=1,column=2,sticky="ew")
         ttk.Checkbutton(edit,text="この元見出しを保持（機密なしと確認）",variable=self.keep).grid(row=2,column=0,columnspan=2,sticky="w",pady=5)
         ttk.Button(edit,text="規則を適用",command=self.apply).grid(row=2,column=2,sticky="e")
+        self.category_count=tk.StringVar(value="3")
+        ttk.Label(edit,text="架空の選択肢数 (1〜32)").grid(row=3,column=0,sticky="w")
+        ttk.Spinbox(edit,from_=1,to=32,textvariable=self.category_count,width=7).grid(row=3,column=1,sticky="w")
         self.preview_text=tk.Text(result,wrap="none",state="disabled",font=("Consolas",10))
         self.preview_text.pack(fill="both",expand=True)
         self.review=tk.BooleanVar()
@@ -259,7 +268,7 @@ class StudioApp:
 
     def reset(self):
         self.invalidate(); self.path=None; self.project=None; self.rules={}; self.approved_sheets=set()
-        self.selection={}; self.active=None
+        self.selection={}; self.header_depths={}; self.active=None
         self.sheets.delete(0,"end"); self.table.delete(*self.table.get_children())
         self.range_var.set(""); self.keep_sheet.set(False)
         self.schema_btn.configure(state="disabled")
@@ -278,23 +287,53 @@ class StudioApp:
         try:
             candidate=load_project(Path(p))
         except Exception:
-            messagebox.showerror("読み込み停止","対応形式・サイズ・表領域を確認してください。結合セルを含む範囲は未対応です。"); return
+            candidate=self.manual_layout(Path(p))
+            if candidate is None: return
         self.path=Path(p); self.project=candidate
         self.populate()
         self.status.set("元見出しは端末内だけに表示します。初期値はすべて一般化です。")
 
+    def manual_layout(self,path):
+        try: layouts=scan_layouts(path)
+        except Exception:
+            messagebox.showerror("読み込み停止","対応形式・サイズを確認してください。");return None
+        dialog=tk.Toplevel(self.root);dialog.title("表範囲を指定");dialog.transient(self.root);dialog.grab_set()
+        ttk.Label(dialog,text="自動解析できない表があります。シート、範囲、見出し行数を指定してください。",padding=10).pack()
+        frame=ttk.Frame(dialog,padding=8);frame.pack(fill="both",expand=True)
+        entries=[]
+        for i,(idx,title,box) in enumerate(layouts):
+            enabled=tk.BooleanVar(value=True); rng=tk.StringVar(value=box); depth=tk.StringVar(value="1")
+            ttk.Checkbutton(frame,text=title,variable=enabled).grid(row=i,column=0,sticky="w")
+            ttk.Entry(frame,textvariable=rng,width=19).grid(row=i,column=1,padx=4)
+            ttk.Spinbox(frame,from_=1,to=5,textvariable=depth,width=5).grid(row=i,column=2,padx=4)
+            entries.append((idx,enabled,rng,depth))
+        result=[]
+        def confirm():
+            try:
+                selected={i:r.get().strip() for i,e,r,h in entries if e.get()}
+                depths={i:int(h.get()) for i,e,r,h in entries if e.get()}
+                if not selected: raise ValueError()
+                result.append(load_project(path,selected,depths))
+            except Exception:
+                messagebox.showerror("範囲エラー","範囲と見出し行数を確認してください。データ部分の結合セルは対象外です。",parent=dialog);return
+            dialog.destroy()
+        ttk.Button(dialog,text="解析",command=confirm).pack(pady=8)
+        dialog.wait_window()
+        return result[0] if result else None
+
     def populate(self):
-        self.sheets.delete(0,"end"); self.selection={}
+        self.sheets.delete(0,"end"); self.selection={}; self.header_depths={}
         for r in self.project.regions:
             self.sheets.insert("end",f"{r.sheet}: {r.label}")
             self.selection[r.sheet]=f"{get_column_letter(r.left)}{r.top}:{get_column_letter(r.right)}{r.bottom}"
+            self.header_depths[r.sheet]=r.header_depth
         self.sheets.selection_set(0); self.choose_sheet()
         self.schema_btn.configure(state="normal")
 
     def choose_sheet(self,event=None):
         if not self.project or not self.sheets.curselection(): return
         r=self.project.regions[self.sheets.curselection()[0]]; self.active=r
-        self.range_var.set(self.selection[r.sheet]); self.keep_sheet.set(r.sheet in self.approved_sheets)
+        self.range_var.set(self.selection[r.sheet]); self.depth_var.set(str(r.header_depth)); self.keep_sheet.set(r.sheet in self.approved_sheets)
         self.table.delete(*self.table.get_children())
         for f in r.fields:
             rule=self.rules.get((r.sheet,f.column),Rule(f.kind,f.pattern))
@@ -309,13 +348,19 @@ class StudioApp:
         r=self.rules.get((self.active.sheet,col),Rule(f.kind,f.pattern))
         self.kind.set(KINDS_JA[r.kind]); self.pattern.set(r.pattern)
         self.keep.set(r.approved_label); self.link.set(r.link)
+        self.category_count.set(str(r.category_count or f.category_count))
 
     def apply(self):
         if not self.active or not self.table.selection(): return
         col=int(self.table.selection()[0]); k=REVERSE[self.kind.get()]
         if self.keep.get() and not messagebox.askyesno("見出し保持","この見出しに機密情報がないと確認しましたか？"):
             return
-        self.rules[(self.active.sheet,col)]=Rule(k,self.pattern.get().strip() if k=="id" else "",self.keep.get(),self.link.get().strip() if k=="id" else "")
+        try:
+            count=int(self.category_count.get()) if k=="category" else 0
+            if k=="category" and not 1<=count<=32: raise ValueError()
+        except ValueError:
+            messagebox.showerror("規則","選択肢数は1〜32です。");return
+        self.rules[(self.active.sheet,col)]=Rule(k,self.pattern.get().strip() if k=="id" else "",self.keep.get(),self.link.get().strip() if k=="id" else "",count)
         self.invalidate(); self.choose_sheet()
         if self.table.exists(str(col)):
             self.table.selection_set(str(col)); self.table.see(str(col)); self.choose_field()
@@ -333,7 +378,9 @@ class StudioApp:
     def reselect(self):
         if not self.active or not self.path: return
         chosen=dict(self.selection); chosen[self.active.sheet]=self.range_var.get().strip()
-        try: new=load_project(self.path,chosen)
+        try:
+            depths=dict(self.header_depths); depths[self.active.sheet]=int(self.depth_var.get())
+            new=load_project(self.path,chosen,depths)
         except Exception:
             messagebox.showerror("範囲エラー","範囲・非表示・結合セルを確認してください。"); return
         self.invalidate(); self.project=new; self.rules={}; self.approved_sheets=set(); self.populate()
@@ -343,14 +390,14 @@ class StudioApp:
         if not self.project: return
         self.invalidate()
         try:
-            raw,report=build(self.project,int(self.rows.get()),self.rules,self.approved_sheets,preserve_coordinates=self.coordinates.get())
+            raw,report=build(self.project,None if self.same_rows.get() else int(self.rows.get()),self.rules,self.approved_sheets,preserve_coordinates=self.coordinates.get())
             w=load_workbook(io.BytesIO(raw),read_only=True,data_only=False)
             try:
                 chunks=[]
                 for s,r in zip(w.worksheets,self.project.regions):
                     chunks.append("["+s.title+"]")
                     first=r.top if self.coordinates.get() else 1
-                    for row in s.iter_rows(min_row=first,max_row=min(first+10,s.max_row),values_only=True):
+                    for row in s.iter_rows(min_row=first,max_row=min(first+r.header_depth+9,s.max_row),values_only=True):
                         chunks.append("\t".join("" if v is None else str(v) for v in row))
                     chunks.append("")
             finally: w.close()

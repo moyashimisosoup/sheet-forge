@@ -11,6 +11,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import range_boundaries
+from .audit import TextAudit
 from .core import (ForgeError, MAX_ARCHIVE, MAX_ROWS, MAX_COLS, MAX_CELLS,
                    MAX_SHEETS, SAFE_FORMATS, KINDS, _kind, _value)
 
@@ -50,7 +51,7 @@ def _tokens(v):
     if not isinstance(v, str):
         return set()
     n = _normal(v)
-    return {n} if len(n) >= 6 else set()
+    return {n} if len(n) >= 2 else set()
 
 def _literal(ws, row, col, value):
     cell = ws.cell(row, col, value)
@@ -90,6 +91,8 @@ class Field:
     border: bool = False
     data_bold: bool = False
     data_align: str = "general"
+    category_count: int = 3
+    numeric_id: bool = False
 
 @dataclass(frozen=True)
 class Region:
@@ -100,6 +103,9 @@ class Region:
     bottom: int
     label: str = field(repr=False)
     fields: tuple[Field, ...] = ()
+    header_depth: int = 1
+    merges: tuple[tuple[int,int,int,int], ...] = ()
+    visible_rows: int = 0
 
 @dataclass
 class Project:
@@ -108,9 +114,12 @@ class Project:
     headings: set[str] = field(repr=False)
 
     def schema(self):
-        return {"schema_version":2,"status":"review_required","regions":[
-            {"sheet":i,"columns":[{"index":f.column-r.left+1,"kind":f.kind,
-              "number_format":f.fmt,"id_pattern":f.pattern} for f in r.fields]}
+        return {"schema_version":3,"status":"review_required","regions":[
+            {"sheet":i,"header_depth":r.header_depth,
+              "merges":[[a-r.left+1,b-r.top+1,c-r.left+1,d-r.top+1] for a,b,c,d in r.merges],
+              "columns":[{"index":f.column-r.left+1,"kind":f.kind,
+              "number_format":f.fmt,"id_pattern":f.pattern,"numeric_id":f.numeric_id,
+              "synthetic_category_count":f.category_count if f.kind=="category" else None} for f in r.fields]}
             for i,r in enumerate(self.regions,1)]}
 
 @dataclass(frozen=True)
@@ -119,10 +128,50 @@ class Rule:
     pattern: str = ""
     approved_label: bool = False
     link: str = ""
+    category_count: int = 0
 
-def load_project(path: Path, selections: dict[int,str] | None = None) -> Project:
+def _header_depth(ws, box):
+    """Infer only a bounded leading merged header; manual selection can override."""
+    l,t,r,b=box
+    depth=1
+    for _ in range(5):
+        previous=depth
+        for m in ws.merged_cells.ranges:
+            if m.min_col>=l and m.max_col<=r and t<=m.min_row<=t+depth-1:
+                required=m.max_row-t+1+(1 if m.max_col>m.min_col else 0)
+                depth=max(depth,required)
+        if depth==previous:
+            break
+    if not 1<=depth<=5 or t+depth-1>b:
+        raise ForgeError("Select header depth and range")
+    return depth
+
+def scan_layouts(path: Path):
+    """Local, bounded recovery screen when automatic table inference cannot proceed."""
+    wb=None
+    try:
+        if path.suffix.lower()!=".xlsx": raise ForgeError("Only xlsx supported")
+        with path.open("rb") as f: raw=f.read(MAX_ARCHIVE+1)
+        _check_zip(raw)
+        wb=load_workbook(io.BytesIO(raw),read_only=False,data_only=False,keep_links=False)
+        if len(wb.worksheets)>MAX_SHEETS: raise ForgeError("Sheet limit")
+        result=[]
+        total=0
+        for i,ws in enumerate(wb.worksheets,1):
+            total+=ws.max_row*ws.max_column
+            if ws.max_row>MAX_ROWS or ws.max_column>MAX_COLS or total>MAX_CELLS: raise ForgeError("Grid limit")
+            if ws.sheet_state=="visible":
+                result.append((i,ws.title,ws.calculate_dimension()))
+        return result
+    except Exception:
+        raise ForgeError("Unable to inspect workbook layout") from None
+    finally:
+        if wb is not None: wb.close()
+
+def load_project(path: Path, selections: dict[int,str] | None = None,
+                 header_depths: dict[int,int] | None = None) -> Project:
     """Sheet indices refer to original workbook order, starting at 1.
-    One rectangular region per visible sheet; first selected row is header.
+    One rectangular region per visible sheet; up to five leading header rows.
     Original labels are held locally, never included in schema by default.
     """
     wb = None
@@ -134,6 +183,7 @@ def load_project(path: Path, selections: dict[int,str] | None = None) -> Project
         _check_zip(raw)
         wb = load_workbook(io.BytesIO(raw), read_only=False, data_only=False, keep_links=False)
         regions, sensitive, headings = [], set(), set()
+        header_depths=header_depths or {}
         if len(wb.worksheets)>MAX_SHEETS:
             raise ForgeError("Sheet limit")
         for key in ("creator","lastModifiedBy","title","subject","description","keywords","category"):
@@ -163,28 +213,49 @@ def load_project(path: Path, selections: dict[int,str] | None = None) -> Project
             approved_header_positions = set()
             if box is not None:
                 l,t,r,b = box
-                if ws.row_dimensions.get(t) and ws.row_dimensions[t].hidden:
+                depth=header_depths.get(idx)
+                if depth is None: depth=_header_depth(ws,box)
+                if type(depth) is not int or not 1<=depth<=5 or t+depth-1>b:
+                    raise ForgeError("Invalid header depth")
+                leaf=t+depth-1
+                if any(ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden for j in range(t,leaf+1)):
                     raise ForgeError("Hidden header")
                 hidden = set()
                 for dim in ws.column_dimensions.values():
                     if dim.hidden:
                         lo, hi = dim.min or 1, dim.max or dim.min or 1
                         hidden.update(range(max(1,lo),min(MAX_COLS,hi)+1))
+                merges=[]
                 for merge in ws.merged_cells.ranges:
-                    if merge.min_col<=r and merge.max_col>=l and merge.min_row<=b and merge.max_row>=t:
-                        raise ForgeError("Merged cells intersect selected region")
+                    a,m,c,n=merge.min_col,merge.min_row,merge.max_col,merge.max_row
+                    if a<=r and c>=l and m<=b and n>=t:
+                        if not (l<=a<=c<=r and t<=m<=n<=leaf) or (n==leaf and c>a):
+                            raise ForgeError("Only bounded header merges supported; select a different region")
+                        if any(j in hidden for j in range(a,c+1)):
+                            raise ForgeError("Merge intersects hidden column")
+                        merges.append((a,m,c,n))
                 fields = []
                 for c in range(l,r+1):
                     if c in hidden:
                         continue
-                    h = ws.cell(t,c)
-                    vals = [ws.cell(j,c) for j in range(t+1,b+1)
+                    h = ws.cell(leaf,c)
+                    for a,m,z,n in merges:
+                        if a==z==c and n==leaf: h=ws.cell(m,c)
+                    vals = [ws.cell(j,c) for j in range(leaf+1,b+1)
                             if not (ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden)]
                     label = h.value if isinstance(h.value,str) and h.data_type!="f" else ""
                     kind = _classify(label, vals)
                     data = [x.value for x in vals if x.value is not None and x.data_type!="f"]
                     pattern = infer_pattern(data) if kind=="id" else ""
                     fmt = next((_safe_format(x.number_format) for x in vals if x.value is not None and x.data_type!="f"),"General")
+                    numeric_id=kind=="id" and bool(data) and all(type(v) in (int,float) and 0<=v<10**12 and int(v)==v for v in data)
+                    if numeric_id:
+                        digits=len(fmt) if re.fullmatch(r"0{2,12}",fmt) else max(len(str(int(v))) for v in data)
+                        pattern="D"*max(1,digits)
+                    distinct=len({_normal(v) if isinstance(v,str) else str(v) for v in data})
+                    if kind=="text" and len(data)>=8 and 1<distinct<=min(8,len(data)//2) and all(isinstance(v,str) and len(v)<=24 for v in data):
+                        kind="category"
+                    count=max(1,min(32,distinct)) if kind=="category" and distinct else 3
                     dim = ws.column_dimensions.get(get_column_letter(c))
                     width = max(8,min(40,round(dim.width))) if dim and dim.width else 15
                     sample = next((x for x in vals if x.value is not None),None)
@@ -194,12 +265,13 @@ def load_project(path: Path, selections: dict[int,str] | None = None) -> Project
                     edges = (h.border.left,h.border.right,h.border.top,h.border.bottom)
                     border = any(e is not None and e.style in {"thin","medium","thick","dotted","dashed","double"} for e in edges)
                     fields.append(Field(c,kind,fmt,pattern,width,label,bool(h.font.bold),align(h),border,
-                                        bool(sample.font.bold) if sample else False,align(sample)))
+                                        bool(sample.font.bold) if sample else False,align(sample),count,numeric_id))
                     if label:
-                        approved_header_positions.add((t,c))
+                        approved_header_positions.add((h.row,h.column))
                         headings.update(_tokens(label))
                 if fields:
-                    regions.append(Region(idx,l,t,r,b,ws.title,tuple(fields)))
+                    regions.append(Region(idx,l,t,r,b,ws.title,tuple(fields),depth,tuple(sorted(merges)),
+                                          sum(not (ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden) for j in range(leaf+1,b+1))))
                     headings.update(_tokens(ws.title))
                 else:
                     sensitive.update(_tokens(ws.title))
@@ -217,6 +289,8 @@ def load_project(path: Path, selections: dict[int,str] | None = None) -> Project
                         sensitive.update(_tokens(c.hyperlink.target))
                     if _safe_format(c.number_format)=="General" and c.number_format!="General":
                         sensitive.update(_tokens(c.number_format))
+        if set(header_depths)-{r.sheet for r in regions}:
+            raise ForgeError("Unknown header selection")
         if selections is not None and set(selections)!=seen:
             raise ForgeError("Selection references missing or hidden sheet")
         if not regions:
@@ -230,16 +304,18 @@ def load_project(path: Path, selections: dict[int,str] | None = None) -> Project
         if wb is not None:
             wb.close()
 
-def build(project: Project, rows: int, rules: dict[tuple[int,int],Rule] | None = None,
+def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] | None = None,
           approved_sheets: set[int] | None = None, *, preserve_coordinates: bool = False) -> tuple[bytes,dict]:
     """Fresh workbook, explicit approvals only. No source data values copied."""
-    if type(rows) is not int or not 0<=rows<=1000:
+    if rows is not None and (type(rows) is not int or not 0<=rows<=1000):
         raise ForgeError("Synthetic row limit")
+    counts={r.sheet:(r.visible_rows if rows is None else rows) for r in project.regions}
+    if any(not 0<=n<=1000 for n in counts.values()): raise ForgeError("Synthetic row limit")
     rules, approved_sheets = rules or {}, approved_sheets or set()
     keys = {(r.sheet,f.column) for r in project.regions for f in r.fields}
     if not set(rules)<=keys or not approved_sheets<={r.sheet for r in project.regions}:
         raise ForgeError("Unknown rule or sheet")
-    if sum((r.right*(r.top+rows) if preserve_coordinates else len(r.fields)*(rows+1)) for r in project.regions)>MAX_CELLS or any(r.top+rows>MAX_ROWS for r in project.regions):
+    if sum((r.right*(r.top+r.header_depth-1+counts[r.sheet]) if preserve_coordinates else len(r.fields)*(r.header_depth+counts[r.sheet])) for r in project.regions)>MAX_CELLS or any(r.top+r.header_depth-1+counts[r.sheet]>MAX_ROWS for r in project.regions):
         raise ForgeError("Output cell limit")
     allowed = KINDS|{"blank","remove"}
     wb = Workbook()
@@ -257,26 +333,42 @@ def build(project: Project, rows: int, rules: dict[tuple[int,int],Rule] | None =
                 raise ForgeError("Duplicate output sheet title")
             ws = wb.create_sheet(title)
             outcol = 0
-            header_row = r.top if preserve_coordinates else 1
+            header_start = r.top if preserve_coordinates else 1
+            header_row = header_start+r.header_depth-1
             kept = 0
+            mapping={}
+            labels={}
+            for f in r.fields:
+                rule=rules.get((r.sheet,f.column),Rule(f.kind,f.pattern))
+                if rule.kind!="remove": mapping[f.column]=f.column if preserve_coordinates else len(mapping)+1
+            preserved_merges=[]
+            for a,b,c,d in r.merges:
+                if all(j in mapping for j in range(a,c+1)):
+                    preserved_merges.append((mapping[a],header_start+b-r.top,mapping[c],header_start+d-r.top))
             for f in r.fields:
                 rule = rules.get((r.sheet,f.column),Rule(f.kind,f.pattern))
-                if rule.kind not in allowed or (rule.pattern and rule.kind!="id") or (rule.link and rule.kind!="id"):
+                if rule.kind not in allowed or (rule.pattern and rule.kind!="id") or (rule.link and rule.kind!="id") or type(rule.category_count) is not int or not 0<=rule.category_count<=32 or (rule.category_count and rule.kind!="category"):
                     raise ForgeError("Invalid generation rule")
                 if rule.kind=="remove":
                     continue
                 if rule.link:
                     # Links are synthetic row ordinal groups, not copied original associations.
                     pat = rule.pattern or "UUUU-DDDDDD"
-                    if rule.link in links and links[rule.link]!=pat:
-                        raise ForgeError("Inconsistent linked ID pattern")
-                    links[rule.link]=pat
+                    spec=(pat,f.numeric_id and set(pat)=={"D"})
+                    if rule.link in links and links[rule.link]!=spec:
+                        raise ForgeError("Inconsistent linked ID pattern or storage type")
+                    links[rule.link]=spec
                 kept += 1
                 outcol = f.column if preserve_coordinates else outcol+1
                 label = f.label if rule.approved_label and f.label else f"Field_{outcol:03d}"
                 if rule.approved_label:
                     approved.update(_tokens(label))
-                cell = _literal(ws,header_row,outcol,label)
+                if len(label)>128: raise ForgeError("Approved label exceeds safe length")
+                label_row=header_row
+                for a,b,c,d in preserved_merges:
+                    if a==c==outcol and d==header_row: label_row=b
+                labels[(label_row,outcol)]=label
+                cell = _literal(ws,label_row,outcol,label)
                 cell.font = Font(bold=f.bold,color="FFFFFF")
                 cell.fill = PatternFill("solid",fgColor="444444")
                 cell.alignment = Alignment(vertical="center",horizontal=f.align)
@@ -284,16 +376,34 @@ def build(project: Project, rows: int, rules: dict[tuple[int,int],Rule] | None =
                     side=Side(style="thin",color="A0A0A0")
                     cell.border=Border(left=side,right=side,top=side,bottom=side)
                 ws.column_dimensions[get_column_letter(outcol)].width=f.width
-                for n in range(1,rows+1):
+                for n in range(1,counts[r.sheet]+1):
                     if rule.kind=="blank":
                         continue
-                    v = pattern_value(rule.pattern or ("UUUU-DDDDDD" if rule.link else "UUUU-DDDDDD"),n) if rule.kind=="id" else _value(rule.kind,n)
+                    pat=rule.pattern or "UUUU-DDDDDD"
+                    if rule.kind=="id":
+                        v=pattern_value(pat,n)
+                        if f.numeric_id and set(pat)=={"D"}: v=int(v)
+                    elif rule.kind=="category":
+                        v=f"Group-{(n-1)%(rule.category_count or f.category_count)+1}"
+                    else: v=_value(rule.kind,n)
                     cell = _literal(ws,header_row+n,outcol,v)
                     cell.number_format = "yyyy-mm-dd" if rule.kind=="date" else f.fmt
                     cell.font=Font(bold=f.data_bold)
                     cell.alignment=Alignment(horizontal=f.data_align)
             if not kept:
                 raise ForgeError("All columns removed")
+            # Upper headings are newly generated, never copied. Recreate safe merges.
+            for rr in range(header_start,header_row):
+                for cc in mapping.values():
+                    if (rr,cc) in labels: continue
+                    covered=next(((a,b,c,d) for a,b,c,d in preserved_merges if a<=cc<=c and b<=rr<=d),None)
+                    if covered and (rr,cc)!=(covered[1],covered[0]): continue
+                    cell=_literal(ws,rr,cc,f"GroupHeader_{rr-header_start+1}_{cc:03d}")
+                    cell.font=Font(bold=True,color="FFFFFF")
+                    cell.fill=PatternFill("solid",fgColor="555555")
+                    cell.alignment=Alignment(horizontal="center")
+            for a,b,c,d in preserved_merges:
+                ws.merge_cells(start_row=b,start_column=a,end_row=d,end_column=c)
             ws.freeze_panes=f"A{header_row+1}"
             expected.append((title,outcol))
         out = io.BytesIO()
@@ -306,21 +416,20 @@ def build(project: Project, rows: int, rules: dict[tuple[int,int],Rule] | None =
     try:
         if [(s.title,s.max_column) for s in check.worksheets]!=expected:
             raise ForgeError("Output structure mismatch")
-        # Only source data collisions and non-approved labels are blocked.
-        # Exact normalized comparisons do not prove anonymity.
-        blocked = project.sensitive | (project.headings-approved)
+        # Exact short-text and bounded whole-source substring checks, not anonymization proof.
+        audit=TextAudit(project.sensitive | (project.headings-approved))
         for ws in check.worksheets:
             for v in [ws.title]+[c.value for row in ws.iter_rows() for c in row]:
                 if isinstance(v,str):
                     n=_normal(v)
-                    if n in blocked:
+                    if audit.matches(n):
                         raise ForgeError("Source text collision; candidate blocked")
         for ws in check.worksheets:
             if any(c.data_type=="f" or c.comment or c.hyperlink for row in ws.iter_rows() for c in row):
                 raise ForgeError("Unexpected output content")
     finally:
         check.close()
-    return raw,{"status":"review_required","sheets":len(expected),"requested_rows":rows,"preserve_coordinates":preserve_coordinates,
-                "checks":["fresh_workbook","zip_allowlist","reopened","normalized_exact_text_collision"],
-                "limitations":["not anonymous by guarantee","short values and indirect identifiers not audited",
+    return raw,{"status":"review_required","sheets":len(expected),"requested_rows":rows,"generated_rows":list(counts.values()),"preserve_coordinates":preserve_coordinates,
+                "checks":["fresh_workbook","zip_allowlist","reopened","normalized_exact_and_bounded_substring_collision"],
+                "limitations":["not anonymous by guarantee","single-character, numeric and indirect identifiers not comprehensively audited",
                                "user review mandatory","synthetic fixtures only"]}

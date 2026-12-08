@@ -104,3 +104,45 @@ class StudioTests(unittest.TestCase):
             p=load_project(self.p)
             raw,_=build(p,2)
             self.assertTrue(raw)
+
+    def test_merged_header_and_original_counts(self):
+        p=self.p.parent/"merged.xlsx"
+        w=Workbook();s=w.active
+        s.merge_cells("B2:C2");s["B2"]="SyntheticSecretGroup"
+        s.merge_cells("D2:D3");s["D2"]="管理ID"
+        s["B3"]="氏名";s["C3"]="区分"
+        s["B4"]="FictionalPersonCanary";s["C4"]="Red";s["D4"]=123
+        s["B5"]="AnotherPersonCanary";s["C5"]="Blue";s["D5"]=124
+        s["D4"].number_format="00000";s["D5"].number_format="00000"
+        w.save(p);w.close()
+        project=load_project(p)
+        self.assertEqual(project.regions[0].header_depth,2)
+        self.assertEqual(project.regions[0].fields[1].category_count,2)
+        self.assertTrue(project.regions[0].fields[2].numeric_id)
+        raw,report=build(project,None,preserve_coordinates=True)
+        w=load_workbook(io.BytesIO(raw))
+        self.assertEqual(set(map(str,w.active.merged_cells.ranges)),{"B2:C2","D2:D3"})
+        self.assertEqual(w.active["D4"].value,0)
+        self.assertEqual(w.active["D4"].number_format,"00000")
+        self.assertEqual(w.active["C4"].value,"Group-1")
+        self.assertEqual(w.active["C5"].value,"Group-2")
+        self.assertNotEqual(w.active["B2"].value,"SyntheticSecretGroup")
+        self.assertEqual(report["generated_rows"],[2]);w.close()
+        raw,_=build(project,3,{(1,3):Rule("remove")})
+        w=load_workbook(io.BytesIO(raw))
+        self.assertEqual(set(map(str,w.active.merged_cells.ranges)),{"B1:B2"});w.close()
+    def test_manual_layout_recovery_and_collision(self):
+        from sheet_forge.studio import scan_layouts
+        p=self.p.parent/"manual.xlsx"
+        w=Workbook();s=w.active
+        s["A1"]="氏名";s["A2"]="Sample";s["B1"]="備考";s["B2"]="OtherSynthetic"
+        s.merge_cells("A4:B4");s["A4"]="DoNotCopy"
+        w.save(p);w.close()
+        with self.assertRaises(ForgeError):load_project(p)
+        self.assertEqual(scan_layouts(p)[0][2],"A1:B4")
+        project=load_project(p,{1:"A1:B2"},{1:1})
+        project.sensitive.add("sample")
+        with self.assertRaises(ForgeError):build(project,1)
+        project.sensitive.remove("sample")
+        project.sensitive.add("氏名")
+        with self.assertRaises(ForgeError):build(project,1,{(1,1):Rule("name",approved_label=True),(1,2):Rule("text",approved_label=True)})
