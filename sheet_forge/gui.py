@@ -286,33 +286,54 @@ class StudioApp:
         except OSError:pass
         self.status.set("保存時の注意を再表示します。")
 
+    def _sharing_dialog(self, saving=False):
+        d=self._dialog("AI活用時のご注意")
+        frame=ttk.Frame(d,padding=16);frame.pack(fill="both",expand=True)
+        wrap=max(280,min(490,self.root.winfo_screenwidth()-120))
+        ttk.Label(frame,text="生成したデータをAI等で活用する際には、以下の点にご注意ください。",wraplength=wrap).pack(anchor="w",pady=(0,10))
+        for title,description,example in (
+            ("通常の利用例","個人情報などの値を架空化することで、機密性が低くなるもの",
+             "一般的なアンケート・名簿・個人のデータ処理で使用する数式など"),
+            ("値がダミーでも注意が必要な例","項目名や数式自体が組織の秘密にかかわるもの",
+             "社外秘の項目名・独自の原価計算・組織レベルの秘密にかかわる数式など"),
+        ):
+            bubble=tk.Frame(frame,background="#FFFFFF",highlightbackground="#DCE1E6",highlightthickness=1,padx=12,pady=9)
+            bubble.pack(fill="x",pady=(0,8))
+            tk.Label(bubble,text=title,background="#FFFFFF",foreground="#20252B",font=("TkDefaultFont",11,"bold"),anchor="w",justify="left",wraplength=wrap-24).pack(fill="x")
+            tk.Label(bubble,text=description,background="#FFFFFF",foreground="#53606B",anchor="w",justify="left",wraplength=wrap-24).pack(fill="x",pady=(3,4))
+            tk.Label(bubble,text=example,background="#FFFFFF",foreground="#20252B",anchor="w",justify="left",wraplength=wrap-24).pack(fill="x")
+        ttk.Label(frame,text="共有の可否は、所属組織の規則等に基づいてご判断ください。",style="Hint.TLabel",wraplength=wrap).pack(anchor="w",pady=(1,5))
+        ok=[]
+        if saving:
+            skip=tk.BooleanVar(value=False)
+            ttk.Checkbutton(frame,text="今後このメッセージを表示しない",variable=skip).pack(anchor="w",pady=4)
+            buttons=ttk.Frame(frame);buttons.pack(fill="x",pady=(5,0))
+            def confirm():
+                if skip.get():
+                    self.hide_reminder=True
+                    try:export_preferences.set_hidden(True)
+                    except OSError:pass
+                ok.append(True);d.destroy()
+            ttk.Button(buttons,text="キャンセル",command=d.destroy).pack(side="right")
+            ttk.Button(buttons,text="保存へ進む",style="Primary.TButton",command=confirm).pack(side="right",padx=8)
+        else:
+            ttk.Button(frame,text="閉じる",command=d.destroy).pack(anchor="e",pady=(5,0))
+        d.bind("<Escape>",lambda event:d.destroy())
+        d.wait_window()
+        return bool(ok)
+
     def export_reminder(self):
         try:ensure_exportable(self.project)
         except ForgeError:
             messagebox.showerror("出力禁止","合否判定・入学選考等の帳票は出力できません。");return False
         if self.hide_reminder:return True
-        d=self._dialog("保存前の確認")
-        frame=ttk.Frame(d,padding=18);frame.pack(fill="both",expand=True)
-        ttk.Label(frame,text="生成AI等で使う前に、項目名や数式に機密情報が残っていないか確認してください。",wraplength=450).pack(anchor="w",pady=(0,8))
-        ttk.Label(frame,text="通常の利用例：一般的なアンケート、説明会の受付名簿、教員個人の採点・評定式。値を架空化し、構造が非機密であれば通常の利用対象です。\n\n別途確認が必要な例：社外秘の項目名、独自の原価計算や内部条件。学校としての入学選考・合否判定は出力対象外です。\n\n共有先の規則に従い、出力内容を確認してください。",wraplength=450,style="Hint.TLabel").pack(anchor="w",pady=(0,12))
-        skip=tk.BooleanVar(value=False);ok=[]
-        ttk.Checkbutton(frame,text="このメッセージを今後は表示しない",variable=skip).pack(anchor="w",pady=6)
-        buttons=ttk.Frame(frame);buttons.pack(fill="x",pady=(8,0))
-        def confirm():
-            if skip.get():
-                self.hide_reminder=True
-                try:export_preferences.set_hidden(True)
-                except OSError:pass
-            ok.append(True);d.destroy()
-        ttk.Button(buttons,text="キャンセル",command=d.destroy).pack(side="right")
-        ttk.Button(buttons,text="保存へ進む",style="Primary.TButton",command=confirm).pack(side="right",padx=8)
-        d.wait_window();return bool(ok)
+        return self._sharing_dialog(saving=True)
 
     def mode_help(self):
         messagebox.showinfo("出力モード","標準：受付名簿・アンケート・得点一覧。項目名と位置を標準で維持し、値は架空化。元値保持は不可。\n\n機密構造保護：内部資料向け。項目名・ID形式・元件数・位置・結合・書式・関連規則を一般化。各表10行、基本的な型だけ維持。\n\nカスタム：列単位の詳細規則と、明示承認した元値保持。標準・カスタムで対応する元数式を個別保持できます。合否判定等は全モードで出力禁止。\n\nどのモードも機密性を保証しません。構造自体が秘密なら共有しないでください。")
 
     def sharing_help(self):
-        messagebox.showinfo("共有前の確認","通常の利用例：一般的なアンケート、受付名簿、教員個人の採点表。値を架空化し、項目名や式が非機密なら通常の利用対象です。\n\n別途確認：社外秘の名称、企業独自の原価計算・契約条件など。\n\n出力対象外：学校としての入学選考・合否判定。\n\n共有先の規則に従い、保存後の出力を確認してください。")
+        self._sharing_dialog()
 
     def show_notices(self):
         items=notices(self.project) if self.project else []

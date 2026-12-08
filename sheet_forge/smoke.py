@@ -91,8 +91,33 @@ def run():
             assert app.candidate and app.page==2
             with patch.object(app,"export_reminder",return_value=False),patch("sheet_forge.gui.filedialog.asksaveasfilename") as save_dialog:
                 app.save();save_dialog.assert_not_called()
-            app.hide_reminder=True
-            assert app.export_reminder()
+            # Inspect the real shared dialog widgets, without entering a modal loop.
+            def dialog_widgets(widget):
+                for child in widget.winfo_children():
+                    yield child
+                    yield from dialog_widgets(child)
+            def inspect_dialog(dialog,button_text,skip=False):
+                widgets=list(dialog_widgets(dialog))
+                labels=[str(widget.cget("text")) for widget in widgets if widget.winfo_class() in ("Label","TLabel")]
+                assert "通常の利用例" in labels
+                assert "値がダミーでも注意が必要な例" in labels
+                assert not any("合否判定" in label or "入学選考" in label for label in labels)
+                if skip:
+                    next(widget for widget in widgets if widget.winfo_class()=="TCheckbutton").invoke()
+                next(widget for widget in widgets if widget.winfo_class()=="TButton" and widget.cget("text")==button_text).invoke()
+            app.hide_reminder=False
+            with patch.object(tk.Toplevel,"wait_window",lambda dialog:inspect_dialog(dialog,"キャンセル")):
+                assert not app.export_reminder()
+            with patch.object(tk.Toplevel,"wait_window",lambda dialog:inspect_dialog(dialog,"保存へ進む",True)),patch("sheet_forge.gui.export_preferences.set_hidden") as preference:
+                assert app.export_reminder()
+                preference.assert_called_once_with(True)
+            assert app.hide_reminder and app.export_reminder()
+            with patch.object(tk.Toplevel,"wait_window",lambda dialog:inspect_dialog(dialog,"閉じる")):
+                app.sharing_help()
+            with patch("sheet_forge.gui.export_preferences.set_hidden") as preference:
+                app.restore_reminder()
+                preference.assert_called_once_with(False)
+            assert not app.hide_reminder
             app.reset()
             from sheet_forge.evaluation_feed import Evaluation
             with patch("sheet_forge.gui.messagebox.askyesno",return_value=True),patch("sheet_forge.gui.webbrowser.open",return_value=True) as browser,patch("sheet_forge.gui.messagebox.showinfo"):
