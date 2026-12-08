@@ -113,6 +113,11 @@ class Region:
     merges: tuple[tuple[int,int,int,int], ...] = ()
     visible_rows: int = 0
     preview: tuple = field(default=(),repr=False)
+    region_id: int = 0
+
+    @property
+    def key(self):
+        return self.region_id or self.sheet
 
 @dataclass
 class Project:
@@ -122,8 +127,8 @@ class Project:
     numeric_source: set[int] = field(default_factory=set,repr=False)
 
     def schema(self):
-        return {"schema_version":3,"status":"review_required","regions":[
-            {"sheet":i,"header_depth":r.header_depth,
+        return {"schema_version":4,"status":"review_required","regions":[
+            {"sheet":list(dict.fromkeys(x.sheet for x in self.regions)).index(r.sheet)+1,"region":i,"header_depth":r.header_depth,
               "merges":[[a-r.left+1,b-r.top+1,c-r.left+1,d-r.top+1] for a,b,c,d in r.merges],
               "columns":[{"index":f.column-r.left+1,"kind":f.kind,
               "number_format":f.fmt,"id_pattern":f.pattern,"numeric_id":f.numeric_id,
@@ -189,10 +194,13 @@ def scan_layouts(path: Path):
     finally:
         if wb is not None: wb.close()
 
-def load_project(path: Path, selections: dict[int,str] | None = None,
-                 header_depths: dict[int,int] | None = None) -> Project:
+def _overlap(a,b):
+    return a[0]<=b[2] and b[0]<=a[2] and a[1]<=b[3] and b[1]<=a[3]
+
+def load_project(path: Path, selections: dict[int,str | list[str]] | None = None,
+                 header_depths: dict[int,int | list[int]] | None = None) -> Project:
     """Sheet indices refer to original workbook order, starting at 1.
-    One rectangular region per visible sheet; up to five leading header rows.
+    Up to eight explicitly selected non-overlapping regions per visible sheet; up to five header rows.
     Original labels are held locally, never included in schema by default.
     """
     wb = None
@@ -212,6 +220,8 @@ def load_project(path: Path, selections: dict[int,str] | None = None,
             sensitive.update(_tokens(getattr(wb.properties,key,None)))
         seen = set()
         total = 0
+        selected_area=0
+        next_region_id=MAX_SHEETS+1
         for idx, ws in enumerate(wb.worksheets,1):
             if ws.max_row > MAX_ROWS or ws.max_column > MAX_COLS:
                 raise ForgeError("Grid limit")
@@ -219,24 +229,40 @@ def load_project(path: Path, selections: dict[int,str] | None = None,
             if total > MAX_CELLS:
                 raise ForgeError("Total grid limit")
             active = ws.sheet_state == "visible" and (selections is None or idx in selections)
-            box = None
+            boxes=[]
             if active:
                 if selections is None:
-                    occupied = [c for row in ws.iter_rows() for c in row if c.value is not None]
+                    occupied=[c for row in ws.iter_rows() for c in row if c.value is not None]
                     if occupied:
-                        box = (min(c.column for c in occupied),min(c.row for c in occupied),
-                               max(c.column for c in occupied),max(c.row for c in occupied))
+                        boxes=[(min(c.column for c in occupied),min(c.row for c in occupied),
+                                max(c.column for c in occupied),max(c.row for c in occupied))]
                 else:
-                    box = range_boundaries(selections[idx])
+                    chosen=selections[idx]
+                    chosen=[chosen] if isinstance(chosen,str) else chosen
+                    if not isinstance(chosen,(list,tuple)) or not 1<=len(chosen)<=8:
+                        raise ForgeError("Select one to eight regions per sheet")
+                    for item in chosen:
+                        if not isinstance(item,str):raise ForgeError("Invalid selection")
+                        box=range_boundaries(item)
+                        l,t,r,b=box
+                        if not all(isinstance(x,int) for x in box) or not (1<=l<=r<=min(MAX_COLS,ws.max_column) and 1<=t<=b<=min(MAX_ROWS,ws.max_row)):
+                            raise ForgeError("Invalid selection")
+                        if any(_overlap(box,prior) for prior in boxes):
+                            raise ForgeError("Overlapping source regions")
+                        boxes.append(box)
                     seen.add(idx)
-                    l,t,r,b = box
-                    if not all(isinstance(x,int) for x in box) or not (1<=l<=r<=MAX_COLS and 1<=t<=b<=MAX_ROWS) or (r-l+1)*(b-t+1)>MAX_CELLS:
-                        raise ForgeError("Invalid selection")
-            approved_header_positions = set()
-            if box is not None:
-                l,t,r,b = box
-                depth=header_depths.get(idx)
-                if depth is None: depth=_header_depth(ws,box)
+            approved_header_positions=set()
+            depth_specs=header_depths.get(idx)
+            depth_specs=[depth_specs]*len(boxes) if type(depth_specs) is int or depth_specs is None else depth_specs
+            if not isinstance(depth_specs,(list,tuple)) or len(depth_specs)!=len(boxes):
+                raise ForgeError("Invalid header depths")
+            for ordinal,(box,depth) in enumerate(zip(boxes,depth_specs)):
+                l,t,r,b=box
+                selected_area+=(r-l+1)*(b-t+1)
+                if selected_area>MAX_CELLS or len(regions)>=64:raise ForgeError("Selected area limit")
+                region_id=idx if ordinal==0 else next_region_id
+                if ordinal:next_region_id+=1
+                if depth is None:depth=_header_depth(ws,box)
                 if type(depth) is not int or not 1<=depth<=5 or t+depth-1>b:
                     raise ForgeError("Invalid header depth")
                 leaf=t+depth-1
@@ -308,11 +334,11 @@ def load_project(path: Path, selections: dict[int,str] | None = None,
                 if fields:
                     regions.append(Region(idx,l,t,r,b,ws.title,tuple(fields),depth,tuple(sorted(merges)),
                                           sum(not (ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden) for j in range(leaf+1,b+1)),
-                                          tuple((j,tuple((str(ws.cell(j,f.column).value)[:160] if ws.cell(j,f.column).value is not None else "") for f in fields)) for j in range(t,min(b,t+29)+1) if not (ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden))))
+                                          tuple((j,tuple((str(ws.cell(j,f.column).value)[:160] if ws.cell(j,f.column).value is not None else "") for f in fields)) for j in range(t,min(b,t+29)+1) if not (ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden)),region_id))
                     headings.update(_tokens(ws.title))
                 else:
                     sensitive.update(_tokens(ws.title))
-            else:
+            if not any(r.sheet==idx for r in regions):
                 sensitive.update(_tokens(ws.title))
             # Inspect all cells, including omitted and hidden ones, for collision checks.
             for row in ws.iter_rows():
@@ -348,26 +374,43 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
     """Fresh workbook, explicit approvals only. No source data values copied."""
     if rows is not None and (type(rows) is not int or not 0<=rows<=1000):
         raise ForgeError("Synthetic row limit")
-    counts={r.sheet:(r.visible_rows if rows is None else rows) for r in project.regions}
+    counts={r.key:(r.visible_rows if rows is None else rows) for r in project.regions}
     if any(not 0<=n<=1000 for n in counts.values()): raise ForgeError("Synthetic row limit")
     rules, approved_sheets = rules or {}, approved_sheets or set()
-    keys = {(r.sheet,f.column) for r in project.regions for f in r.fields}
+    keys = {(r.key,f.column) for r in project.regions for f in r.fields}
     if not set(rules)<=keys or not approved_sheets<={r.sheet for r in project.regions}:
         raise ForgeError("Unknown rule or sheet")
-    if sum((r.right*(r.top+r.header_depth-1+counts[r.sheet]) if preserve_coordinates else len(r.fields)*(r.header_depth+counts[r.sheet])) for r in project.regions)>MAX_CELLS or any(r.top+r.header_depth-1+counts[r.sheet]>MAX_ROWS for r in project.regions):
+    positions={}
+    layouts={}
+    dimensions={}
+    next_row={}
+    for r in project.regions:
+        first=r.top if preserve_coordinates else next_row.get(r.sheet,1)
+        last=first+r.header_depth-1+counts[r.key]
+        left=r.left if preserve_coordinates else 1
+        right=r.right if preserve_coordinates else len(r.fields)
+        box=(left,first,right,last)
+        if last>MAX_ROWS or any(_overlap(box,prior) for prior in layouts.get(r.sheet,[])):
+            raise ForgeError("Generated regions overlap or exceed bounds; reduce rows or stack regions")
+        positions[r.key]=first
+        layouts.setdefault(r.sheet,[]).append(box)
+        next_row[r.sheet]=last+2
+        old=dimensions.get(r.sheet,(0,0))
+        dimensions[r.sheet]=(max(old[0],right),max(old[1],last))
+    if sum(c*n for c,n in dimensions.values())>MAX_CELLS:
         raise ForgeError("Output cell limit")
     allowed = KINDS|{"blank","remove","retain"}
     groups={}
     for r in project.regions:
         for f in r.fields:
-            rule=rules.get((r.sheet,f.column),Rule(f.kind,f.pattern))
-            if rule.kind=="retain" and (not rule.approved_retention or not f.retention_safe or counts[r.sheet]!=r.visible_rows or len(f.retained_values)!=counts[r.sheet] or rule.blank_every or rule.link):
+            rule=rules.get((r.key,f.column),Rule(f.kind,f.pattern))
+            if rule.kind=="retain" and (not rule.approved_retention or not f.retention_safe or counts[r.key]!=r.visible_rows or len(f.retained_values)!=counts[r.key] or rule.blank_every or rule.link):
                 raise ForgeError("Retention requires explicit approval, safe literal values and matching original row count")
             if rule.approved_retention and rule.kind!="retain":raise ForgeError("Unexpected retention approval")
             if rule.link_role not in {"row","primary","foreign"} or (rule.link_role!="row" and (rule.kind!="id" or not rule.link)) or type(rule.blank_every) is not int or not 0<=rule.blank_every<=1000 or (rule.link and rule.blank_every):
                 raise ForgeError("Invalid relationship or missingness rule")
             if rule.link:
-                groups.setdefault(rule.link,[]).append((rule.link_role,counts[r.sheet]))
+                groups.setdefault(rule.link,[]).append((rule.link_role,counts[r.key]))
     parent_counts={}
     for key,members in groups.items():
         roles={role for role,_ in members}
@@ -380,12 +423,12 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
     specs={}
     for r in project.regions:
         for f in r.fields:
-            rule=rules.get((r.sheet,f.column),Rule(f.kind,f.pattern))
+            rule=rules.get((r.key,f.column),Rule(f.kind,f.pattern))
             if rule.kind!="id": continue
             pat=rule.pattern or "UUUU-DDDDDD"
             storage=f.numeric_id and set(pat)=={"D"}
-            key=("group",rule.link) if rule.link else ("field",r.sheet,f.column)
-            count=parent_counts[rule.link] if rule.link_role=="foreign" else counts[r.sheet]
+            key=("group",rule.link) if rule.link else ("field",r.key,f.column)
+            count=parent_counts[rule.link] if rule.link_role=="foreign" else counts[r.key]
             prev=specs.get(key)
             if prev and prev[:2]!=(pat,storage):raise ForgeError("Inconsistent linked ID pattern or storage type")
             specs[key]=(pat,storage,max(count,prev[2] if prev else 0))
@@ -406,36 +449,41 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
     wb = Workbook()
     wb.remove(wb.active)
     wb.properties.creator = "Sheet Forge"
-    approved = set()
+    approved_cells={}
+    approved_titles={}
     links = {}
-    expected = []
+    expected = {}
     output_schema=[]
+    sheets={}
+    region_schema=[]
     retained_cells={}
     retained_columns=0
     try:
         for i,r in enumerate(project.regions,1):
-            title = r.label if r.sheet in approved_sheets else f"Sheet_{i:02d}"
-            if r.sheet in approved_sheets:
-                approved.update(_tokens(title))
-            if title.casefold() in {s.casefold() for s in wb.sheetnames}:
-                raise ForgeError("Duplicate output sheet title")
-            ws = wb.create_sheet(title)
-            outcol = 0
-            header_start = r.top if preserve_coordinates else 1
+            if r.sheet not in sheets:
+                title=r.label if r.sheet in approved_sheets else f"Sheet_{len(sheets)+1:02d}"
+                if r.sheet in approved_sheets: approved_titles[title]=_normal(title)
+                if title.casefold() in {s.casefold() for s in wb.sheetnames}:
+                    raise ForgeError("Duplicate output sheet title")
+                sheets[r.sheet]=wb.create_sheet(title)
+            ws=sheets[r.sheet]
+            title=ws.title
+            outcol=0
+            header_start=positions[r.key]
             header_row = header_start+r.header_depth-1
             kept = 0
             mapping={}
             labels={}
             output_fields=[]
             for f in r.fields:
-                rule=rules.get((r.sheet,f.column),Rule(f.kind,f.pattern))
+                rule=rules.get((r.key,f.column),Rule(f.kind,f.pattern))
                 if rule.kind!="remove": mapping[f.column]=f.column if preserve_coordinates else len(mapping)+1
             preserved_merges=[]
             for a,b,c,d in r.merges:
                 if all(j in mapping for j in range(a,c+1)):
                     preserved_merges.append((mapping[a],header_start+b-r.top,mapping[c],header_start+d-r.top))
             for f in r.fields:
-                rule = rules.get((r.sheet,f.column),Rule(f.kind,f.pattern))
+                rule = rules.get((r.key,f.column),Rule(f.kind,f.pattern))
                 if rule.kind not in allowed or (rule.pattern and rule.kind!="id") or (rule.link and rule.kind!="id") or type(rule.category_count) is not int or not 0<=rule.category_count<=32 or (rule.category_count and rule.kind!="category"):
                     raise ForgeError("Invalid generation rule")
                 if rule.kind=="remove":
@@ -450,12 +498,12 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                 kept += 1
                 outcol = f.column if preserve_coordinates else outcol+1
                 label = f.label if rule.approved_label and f.label else f"Field_{outcol:03d}"
-                if rule.approved_label:
-                    approved.update(_tokens(label))
                 if len(label)>128: raise ForgeError("Approved label exceeds safe length")
                 label_row=header_row
                 for a,b,c,d in preserved_merges:
                     if a==c==outcol and d==header_row: label_row=b
+                if rule.approved_label and f.label:
+                    approved_cells[(title,label_row,outcol)]=_normal(label)
                 labels[(label_row,outcol)]=label
                 cell = _literal(ws,label_row,outcol,label)
                 cell.font = Font(bold=f.bold,color="FFFFFF")
@@ -464,10 +512,11 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                 if f.border:
                     side=Side(style="thin",color="A0A0A0")
                     cell.border=Border(left=side,right=side,top=side,bottom=side)
-                ws.column_dimensions[get_column_letter(outcol)].width=f.width
+                dim=ws.column_dimensions[get_column_letter(outcol)]
+                dim.width=max(dim.width if len(layouts[r.sheet])>1 else 0,f.width)
                 if rule.kind=="retain":retained_columns+=1
                 output_fields.append({"column":outcol,"label":label,"header_row":label_row,"kind":rule.kind,"number_format":f.fmt,"id_pattern":(rule.pattern or "UUUU-DDDDDD") if rule.kind=="id" else None,"category_count":(rule.category_count or f.category_count) if rule.kind=="category" else None,"link_role":rule.link_role,"link_group":list(groups).index(rule.link)+1 if rule.link else None,"blank_every":rule.blank_every})
-                for n in range(1,counts[r.sheet]+1):
+                for n in range(1,counts[r.key]+1):
                     if rule.kind=="blank" or (rule.blank_every and n%rule.blank_every==0):
                         cell=ws.cell(header_row+n,outcol)
                         cell.number_format=f.fmt
@@ -476,7 +525,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                     pat=rule.pattern or "UUUU-DDDDDD"
                     if rule.kind=="id":
                         ordinal=(n-1)%parent_counts[rule.link]+1 if rule.link_role=="foreign" else n
-                        key=("group",rule.link) if rule.link else ("field",r.sheet,f.column)
+                        key=("group",rule.link) if rule.link else ("field",r.key,f.column)
                         v=pattern_value(pat,ordinal+offsets[key])
                         if f.numeric_id and set(pat)=={"D"}: v=int(v)
                     elif rule.kind=="category":
@@ -489,12 +538,12 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                     cell.number_format = "yyyy-mm-dd" if rule.kind=="date" else f.fmt
                     cell.font=Font(bold=f.data_bold)
                     cell.alignment=Alignment(horizontal=f.data_align)
-                if rule.kind=="category" and counts[r.sheet]:
+                if rule.kind=="category" and counts[r.key]:
                     formula='"'+",".join(f"Group-{i}" for i in range(1,(rule.category_count or f.category_count)+1))+'"'
                     if len(formula)<=255:
                         dv=DataValidation(type="list",formula1=formula,allow_blank=True,showErrorMessage=True)
                         ws.add_data_validation(dv)
-                        dv.add(f"{get_column_letter(outcol)}{header_row+1}:{get_column_letter(outcol)}{header_row+counts[r.sheet]}")
+                        dv.add(f"{get_column_letter(outcol)}{header_row+1}:{get_column_letter(outcol)}{header_row+counts[r.key]}")
                         output_fields[-1]["dropdown"]=True
                     else: output_fields[-1]["dropdown"]=False
             if not kept:
@@ -511,9 +560,9 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                     cell.alignment=Alignment(horizontal="center")
             for a,b,c,d in preserved_merges:
                 ws.merge_cells(start_row=b,start_column=a,end_row=d,end_column=c)
-            ws.freeze_panes=f"A{header_row+1}"
-            expected.append((title,outcol))
-            output_schema.append({"sheet_name":title,"header_start":header_start,"header_depth":r.header_depth,"rows":counts[r.sheet],"merges":preserved_merges,"fields":output_fields})
+            if len(layouts[r.sheet])==1:ws.freeze_panes=f"A{header_row+1}"
+            expected[title]=max(expected.get(title,0),outcol)
+            region_schema.append({"sheet_name":title,"region":i,"header_start":header_start,"header_depth":r.header_depth,"rows":counts[r.key],"merges":preserved_merges,"fields":output_fields})
         out = io.BytesIO()
         wb.save(out)
         raw = out.getvalue()
@@ -522,12 +571,13 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
     _check_zip(raw,output=True)
     check = load_workbook(io.BytesIO(raw),data_only=False,keep_links=False)
     try:
-        if [(s.title,s.max_column) for s in check.worksheets]!=expected:
+        if [(s.title,s.max_column) for s in check.worksheets]!=list(expected.items()):
             raise ForgeError("Output structure mismatch")
         # Exact short-text and bounded whole-source substring checks, not anonymization proof.
-        audit=TextAudit(project.sensitive | (project.headings-approved))
+        audit=TextAudit(project.sensitive | project.headings)
+        source_audit=TextAudit(project.sensitive)
         for ws in check.worksheets:
-            if audit.matches(_normal(ws.title)):
+            if (source_audit if approved_titles.get(ws.title)==_normal(ws.title) else audit).matches(_normal(ws.title)):
                 raise ForgeError("Source text collision; candidate blocked")
             for row in ws.iter_rows():
                 for c in row:
@@ -540,15 +590,20 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                         elif c.value!=expected_value or (type(expected_value) is bool and type(c.value) is not bool):
                             raise ForgeError("Retained cell mismatch")
                         continue
-                    if isinstance(c.value,str) and audit.matches(_normal(c.value)):
-                        raise ForgeError("Source text collision; candidate blocked")
+                    if isinstance(c.value,str):
+                        normalized=_normal(c.value)
+                        checker=source_audit if approved_cells.get(key)==normalized else audit
+                        if checker.matches(normalized):raise ForgeError("Source text collision; candidate blocked")
         for ws in check.worksheets:
             if any(c.data_type=="f" or c.comment or c.hyperlink for row in ws.iter_rows() for c in row):
                 raise ForgeError("Unexpected output content")
     finally:
         check.close()
-    return raw,{"status":"review_required","sheets":len(expected),"requested_rows":rows,"generated_rows":list(counts.values()),"preserve_coordinates":preserve_coordinates,
-                "output_schema":{"schema_version":1,"status":"review_required","sheets":output_schema},
+    for title in expected:
+        regs=[r for r in region_schema if r["sheet_name"]==title]
+        output_schema.append({**regs[0],"regions":regs} if len(regs)==1 else {"sheet_name":title,"regions":regs,"fields":[f for r in regs for f in r["fields"]]})
+    return raw,{"status":"review_required","sheets":len(expected),"regions":len(region_schema),"requested_rows":rows,"generated_rows":list(counts.values()),"preserve_coordinates":preserve_coordinates,
+                "output_schema":{"schema_version":2,"status":"review_required","sheets":output_schema},
                 "retained_columns":retained_columns,"retained_cells":len(retained_cells),
                 "checks":["fresh_workbook","zip_allowlist","relationship_and_content_type_audit","reopened","normalized_exact_and_bounded_substring_collision"],
                 "limitations":["not anonymous by guarantee","numeric non-ID values, arbitrary fragments and indirect identifiers not comprehensively audited",

@@ -204,3 +204,34 @@ class StudioTests(unittest.TestCase):
         w=Workbook();w.active.append(["備考"]);w.active.append(["=1+1"]);w.save(p);w.close()
         project=load_project(p)
         with self.assertRaises(ForgeError):build(project,None,{(1,1):Rule("retain",approved_retention=True)})
+
+    def test_multiple_regions_same_sheet(self):
+        p=self.p.parent/"multi.xlsx"
+        w=Workbook();s=w.active
+        s["A1"]="管理ID";s["A2"]="ZZ-0101";s["A3"]="ZZ-0102"
+        s["D1"]="区分";s["D2"]="SyntheticAlpha";s["D3"]="SyntheticBeta"
+        s["A6"]="備考";s["A7"]="SyntheticNote"
+        w.save(p);w.close()
+        project=load_project(p,{1:["A1:A3","D1:D3","A6:A7"]},{1:[1,1,1]})
+        self.assertEqual(len({r.key for r in project.regions}),3)
+        r1,r2,r3=project.regions
+        raw,report=build(project,None,{(r3.key,1):Rule("blank")},preserve_coordinates=True)
+        w=load_workbook(io.BytesIO(raw));self.assertEqual(len(w.worksheets),1)
+        self.assertEqual(w.active["A2"].value,"AA-0000")
+        self.assertEqual(w.active["D2"].value,"Group-1")
+        self.assertIsNone(w.active["A7"].value)
+        self.assertEqual(len(report["output_schema"]["sheets"][0]["regions"]),3)
+        self.assertEqual(report["regions"],3);w.close()
+        with self.assertRaises(ForgeError):build(project,6,preserve_coordinates=True)
+        raw,report=build(project,6,preserve_coordinates=False)
+        w=load_workbook(io.BytesIO(raw));self.assertEqual(len(w.worksheets),1)
+        self.assertEqual(w.active["A10"].value,"Group-1");w.close()
+        with self.assertRaises(ForgeError):load_project(p,{1:["A1:A3","A2:A6"]})
+
+    def test_approved_heading_is_not_global_exemption(self):
+        from dataclasses import replace
+        project=load_project(self.p,{1:"B3:C5"})
+        r=project.regions[0]
+        project.regions=(replace(r,fields=(replace(r.fields[0],label="Sample-0001"),r.fields[1])),)
+        project.headings.add("sample-0001")
+        with self.assertRaises(ForgeError):build(project,1,{(1,2):Rule("id",approved_label=True),(1,3):Rule("text")})

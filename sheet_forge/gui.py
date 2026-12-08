@@ -91,6 +91,7 @@ class StudioApp:
         ttk.Label(left,text="見出しの行数 (1〜5)").pack(anchor="w",pady=(6,0))
         ttk.Spinbox(left,from_=1,to=5,textvariable=self.depth_var,width=6).pack(anchor="w")
         ttk.Button(left,text="範囲を再解析",command=self.reselect).pack(fill="x",pady=5)
+        ttk.Button(left,text="表を追加・選択",command=self.edit_layout).pack(fill="x",pady=3)
         self.keep_sheet=tk.BooleanVar()
         ttk.Checkbutton(left,text="元シート名を保持（要確認）",variable=self.keep_sheet,command=self.sheet_approval).pack(anchor="w")
         self.tabs=ttk.Notebook(center); self.tabs.pack(fill="both",expand=True)
@@ -319,25 +320,39 @@ class StudioApp:
             self.status.set("元見出しは端末内だけに表示します。初期値はすべて一般化です。")
         finally:self.input_busy=previous
 
+    def edit_layout(self):
+        if not self.path or self.update_busy:return
+        self.input_busy=True
+        try:
+            candidate=self.manual_layout(self.path)
+            if candidate is not None:
+                self.invalidate();self.project=candidate;self.rules={};self.approved_sheets=set();self.show_source.set(False);self.populate()
+                self.status.set("表範囲を更新しました。保持承認・生成規則はリセットしました。")
+        finally:self.input_busy=False
+
     def manual_layout(self,path):
         try: layouts=scan_layouts(path)
         except Exception:
             messagebox.showerror("読み込み停止","対応形式・サイズを確認してください。");return None
         dialog=tk.Toplevel(self.root);dialog.title("表範囲を指定");dialog.transient(self.root);dialog.grab_set()
-        ttk.Label(dialog,text="自動解析できない表があります。シート、範囲、見出し行数を指定してください。",padding=10).pack()
+        ttk.Label(dialog,text="表範囲をカンマ区切りで指定（例 A1:C10,E1:G8）。見出し行数も同じ順番で指定。",padding=10).pack()
         frame=ttk.Frame(dialog,padding=8);frame.pack(fill="both",expand=True)
         entries=[]
         for i,(idx,title,box) in enumerate(layouts):
-            enabled=tk.BooleanVar(value=True); rng=tk.StringVar(value=box); depth=tk.StringVar(value="1")
+            regs=[r for r in self.project.regions if r.sheet==idx] if self.project else []
+            enabled=tk.BooleanVar(value=bool(regs) if self.project else True)
+            rng=tk.StringVar(value=",".join(f"{get_column_letter(r.left)}{r.top}:{get_column_letter(r.right)}{r.bottom}" for r in regs) if regs else box)
+            depth=tk.StringVar(value=",".join(str(r.header_depth) for r in regs) if regs else "1")
             ttk.Checkbutton(frame,text=title,variable=enabled).grid(row=i,column=0,sticky="w")
-            ttk.Entry(frame,textvariable=rng,width=19).grid(row=i,column=1,padx=4)
-            ttk.Spinbox(frame,from_=1,to=5,textvariable=depth,width=5).grid(row=i,column=2,padx=4)
+            ttk.Entry(frame,textvariable=rng,width=36).grid(row=i,column=1,padx=4)
+            ttk.Entry(frame,textvariable=depth,width=14).grid(row=i,column=2,padx=4)
             entries.append((idx,enabled,rng,depth))
         result=[]
         def confirm():
             try:
-                selected={i:r.get().strip() for i,e,r,h in entries if e.get()}
-                depths={i:int(h.get()) for i,e,r,h in entries if e.get()}
+                selected={i:[part.strip() for part in r.get().split(",")] for i,e,r,h in entries if e.get()}
+                depths={i:[int(part.strip()) for part in h.get().split(",")] for i,e,r,h in entries if e.get()}
+                depths={i:(v[0] if len(v)==1 else v) for i,v in depths.items()}
                 if not selected: raise ValueError()
                 result.append(load_project(path,selected,depths))
             except Exception:
@@ -350,9 +365,10 @@ class StudioApp:
     def populate(self):
         self.sheets.delete(0,"end"); self.selection={}; self.header_depths={}
         for r in self.project.regions:
-            self.sheets.insert("end",f"{r.sheet}: {r.label}")
-            self.selection[r.sheet]=f"{get_column_letter(r.left)}{r.top}:{get_column_letter(r.right)}{r.bottom}"
-            self.header_depths[r.sheet]=r.header_depth
+            box=f"{get_column_letter(r.left)}{r.top}:{get_column_letter(r.right)}{r.bottom}"
+            self.sheets.insert("end",f"{r.label} | {box}")
+            self.selection[r.key]=box
+            self.header_depths[r.key]=r.header_depth
         self.sheets.selection_set(0); self.choose_sheet()
         self.schema_btn.configure(state="normal")
 
@@ -372,10 +388,10 @@ class StudioApp:
     def choose_sheet(self,event=None):
         if not self.project or not self.sheets.curselection(): return
         r=self.project.regions[self.sheets.curselection()[0]]; self.active=r
-        self.range_var.set(self.selection[r.sheet]); self.depth_var.set(str(r.header_depth)); self.keep_sheet.set(r.sheet in self.approved_sheets)
+        self.range_var.set(self.selection[r.key]); self.depth_var.set(str(r.header_depth)); self.keep_sheet.set(r.sheet in self.approved_sheets)
         self.table.delete(*self.table.get_children())
         for f in r.fields:
-            rule=self.rules.get((r.sheet,f.column),Rule(f.kind,f.pattern))
+            rule=self.rules.get((r.key,f.column),Rule(f.kind,f.pattern))
             self.table.insert("","end",iid=str(f.column),values=(get_column_letter(f.column),f.label,KINDS_JA[rule.kind],rule.pattern,"保持" if rule.approved_label else "一般化",rule.link))
         kids=self.table.get_children()
         if kids: self.table.selection_set(kids[0]); self.choose_field()
@@ -385,7 +401,7 @@ class StudioApp:
         if not self.active or not self.table.selection(): return
         col=int(self.table.selection()[0])
         f=next(f for f in self.active.fields if f.column==col)
-        r=self.rules.get((self.active.sheet,col),Rule(f.kind,f.pattern))
+        r=self.rules.get((self.active.key,col),Rule(f.kind,f.pattern))
         self.kind.set(KINDS_JA[r.kind]); self.pattern.set(r.pattern)
         self.keep.set(r.approved_label); self.link.set(r.link)
         self.category_count.set(str(r.category_count or f.category_count))
@@ -413,7 +429,7 @@ class StudioApp:
                 return
             retain=True;blank=0
             self.same_rows.set(True)
-        self.rules[(self.active.sheet,col)]=Rule(k,self.pattern.get().strip() if k=="id" else "",self.keep.get(),self.link.get().strip() if k=="id" else "",count,{"行連動":"row","主キー":"primary","参照キー":"foreign"}[self.role.get()] if k=="id" else "row",blank,retain)
+        self.rules[(self.active.key,col)]=Rule(k,self.pattern.get().strip() if k=="id" else "",self.keep.get(),self.link.get().strip() if k=="id" else "",count,{"行連動":"row","主キー":"primary","参照キー":"foreign"}[self.role.get()] if k=="id" else "row",blank,retain)
         self.invalidate(); self.choose_sheet()
         if self.table.exists(str(col)):
             self.table.selection_set(str(col)); self.table.see(str(col)); self.choose_field()
@@ -430,9 +446,11 @@ class StudioApp:
 
     def reselect(self):
         if not self.active or not self.path: return
-        chosen=dict(self.selection); chosen[self.active.sheet]=self.range_var.get().strip()
+        chosen={};depths={}
         try:
-            depths=dict(self.header_depths); depths[self.active.sheet]=int(self.depth_var.get())
+            for r in self.project.regions:
+                chosen.setdefault(r.sheet,[]).append(self.range_var.get().strip() if r.key==self.active.key else self.selection[r.key])
+                depths.setdefault(r.sheet,[]).append(int(self.depth_var.get()) if r.key==self.active.key else self.header_depths[r.key])
             new=load_project(self.path,chosen,depths)
         except Exception:
             messagebox.showerror("範囲エラー","範囲・非表示・結合セルを確認してください。"); return
@@ -447,12 +465,14 @@ class StudioApp:
             w=load_workbook(io.BytesIO(raw),read_only=True,data_only=False)
             try:
                 chunks=[]
-                for s,r in zip(w.worksheets,self.project.regions):
-                    chunks.append("["+s.title+"]")
-                    first=r.top if self.coordinates.get() else 1
-                    for row in s.iter_rows(min_row=first,max_row=min(first+r.header_depth+9,s.max_row),values_only=True):
-                        chunks.append("\t".join("" if v is None else str(v) for v in row))
-                    chunks.append("")
+                for sheet in report["output_schema"]["sheets"]:
+                    s=w[sheet["sheet_name"]]
+                    for r in sheet["regions"]:
+                        chunks.append("["+s.title+f" / 表 {r['region']}]")
+                        first=r["header_start"]
+                        for row in s.iter_rows(min_row=first,max_row=min(first+r["header_depth"]+min(10,r["rows"])-1,s.max_row),min_col=min(f["column"] for f in r["fields"]),max_col=max(f["column"] for f in r["fields"]),values_only=True):
+                            chunks.append("\t".join("" if v is None else str(v) for v in row))
+                        chunks.append("")
             finally: w.close()
             self.candidate=raw; self.report=report
             self.preview_text.configure(state="normal")
