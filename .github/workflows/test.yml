@@ -29,7 +29,8 @@ jobs:
         run: |
           set -euo pipefail
           PYTHON="$(command -v python)"
-          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env SHEET_FORGE_NETNS=1 "$PYTHON" -m unittest discover -s tests -v
+          HOST_NETNS="$(readlink /proc/self/ns/net)"
+          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env SHEET_FORGE_NETNS=1 SHEET_FORGE_HOST_NETNS="$HOST_NETNS" "$PYTHON" -m unittest discover -s tests -v
   windows-candidate:
     needs: test
     runs-on: windows-2025

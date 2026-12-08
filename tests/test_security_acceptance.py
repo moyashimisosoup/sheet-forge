@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import socket
 import tempfile
 import unittest
 import zipfile
@@ -53,6 +54,9 @@ class SecurityAcceptance(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("SHEET_FORGE_NETNS")=="1","dedicated Linux namespace only")
     def test_network_namespace(self):
-        self.assertEqual({p.name for p in Path("/sys/class/net").iterdir()},{"lo"})
-        lines=Path("/proc/net/route").read_text().splitlines()
-        self.assertEqual(len(lines),1)
+        # sysfs can expose the namespace of its mount, not this process.
+        self.assertNotEqual(str(Path("/proc/self/ns/net").readlink()),os.environ["SHEET_FORGE_HOST_NETNS"])
+        self.assertEqual({name for _,name in socket.if_nameindex()},{"lo"})
+        self.assertEqual(len(Path("/proc/self/net/route").read_text().splitlines()),1)
+        for line in Path("/proc/self/net/ipv6_route").read_text().splitlines():
+            self.assertEqual(line.split()[-1],"lo")
