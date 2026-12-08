@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import hashlib
 import shutil
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from .update import UpdateError, version_tuple, LIMIT, _safe_local, inbox, high_water
@@ -36,12 +37,16 @@ def cli_path():
             if path.is_file(): return _safe_local(path)
     raise UpdateError("GitHub CLI not installed in Program Files")
 
-def _run(args, cwd, timeout=30):
-    cli=cli_path()
+def _environment():
     env={k:v for k,v in os.environ.items() if k.upper() not in {
         "GH_TOKEN","GITHUB_TOKEN","GH_ENTERPRISE_TOKEN","GITHUB_ENTERPRISE_TOKEN",
         "GH_HOST","GH_REPO","GH_CONFIG_DIR","GH_DEBUG","GH_PAGER","GH_PROMPT_DISABLED"}}
     env.update(GH_HOST="github.com",GH_PROMPT_DISABLED="1",GH_NO_UPDATE_NOTIFIER="1",GH_NO_EXTENSION_UPDATE_NOTIFIER="1",GH_PAGER="")
+    return env
+
+def _run(args, cwd, timeout=30):
+    cli=cli_path()
+    env=_environment()
     try:
         p=subprocess.run([str(cli),*args],cwd=str(cwd),env=env,stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=timeout,
@@ -121,3 +126,36 @@ def download(candidate):
         # Windows rename refuses overwrite; same volume.
         os.rename(source,dest)
     return dest
+
+
+def _run_binary(args, cwd, dest, size, timeout=180):
+    """Bound stdout to the authenticated expected byte count; never execute it."""
+    if type(size) is not int or not 0<size<=LIMIT:raise UpdateError("Invalid download size")
+    cli=cli_path()
+    error=[]
+    with dest.open("xb") as out:
+        with subprocess.Popen([str(cli),*args],cwd=str(cwd),env=_environment(),
+                              stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL,creationflags=0x08000000) as proc:
+            def copy():
+                try:
+                    total=0
+                    while True:
+                        chunk=proc.stdout.read(65536)
+                        if not chunk:break
+                        total+=len(chunk)
+                        if total>size:raise UpdateError("Download too large")
+                        out.write(chunk)
+                    if total!=size:raise UpdateError("Download size mismatch")
+                except Exception as exc:
+                    error.append(exc)
+                    try:proc.kill()
+                    except OSError:pass
+            worker=threading.Thread(target=copy,daemon=True)
+            worker.start()
+            try:code=proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill();proc.wait();worker.join()
+                raise UpdateError("Download timed out") from None
+            worker.join()
+            if code or error:raise UpdateError("Download failed")

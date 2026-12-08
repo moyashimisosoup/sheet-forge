@@ -293,8 +293,8 @@ class StudioApp:
         if self.hide_reminder:return True
         d=self._dialog("保存前の確認")
         frame=ttk.Frame(d,padding=18);frame.pack(fill="both",expand=True)
-        ttk.Label(frame,text="生成AIへの入力等に活用する場合は、項目名や関数自体に機密情報が含まれていないか、確認してください。",wraplength=450).pack(anchor="w",pady=(0,8))
-        ttk.Label(frame,text="通常の採点式・一般的な名簿の構造は、共有可否を各自で判断してください。組織の規則に従い、ファイル全体を確認してください。",wraplength=450,style="Hint.TLabel").pack(anchor="w",pady=(0,12))
+        ttk.Label(frame,text="生成AI等で使う前に、項目名や数式に機密情報が残っていないか確認してください。",wraplength=450).pack(anchor="w",pady=(0,8))
+        ttk.Label(frame,text="通常の利用例：一般的なアンケート、説明会の受付名簿、教員個人の採点・評定式。値を架空化し、構造が非機密であれば通常の利用対象です。\n\n別途確認が必要な例：社外秘の項目名、独自の原価計算や内部条件。学校としての入学選考・合否判定は出力対象外です。\n\n共有先の規則に従い、出力内容を確認してください。",wraplength=450,style="Hint.TLabel").pack(anchor="w",pady=(0,12))
         skip=tk.BooleanVar(value=False);ok=[]
         ttk.Checkbutton(frame,text="このメッセージを今後は表示しない",variable=skip).pack(anchor="w",pady=6)
         buttons=ttk.Frame(frame);buttons.pack(fill="x",pady=(8,0))
@@ -312,7 +312,7 @@ class StudioApp:
         messagebox.showinfo("出力モード","標準：受付名簿・アンケート・得点一覧。項目名と位置を標準で維持し、値は架空化。元値保持は不可。\n\n機密構造保護：内部資料向け。項目名・ID形式・元件数・位置・結合・書式・関連規則を一般化。各表10行、基本的な型だけ維持。\n\nカスタム：列単位の詳細規則と、明示承認した元値保持。標準・カスタムで対応する元数式を個別保持できます。合否判定等は全モードで出力禁止。\n\nどのモードも機密性を保証しません。構造自体が秘密なら共有しないでください。")
 
     def sharing_help(self):
-        messagebox.showinfo("共有前の確認","受付名簿：氏名・連絡先の値が架空化されていても、項目名に個人名や内部名称がないか確認。\n\n採点表・判定表：配点、合否条件、評価基準、計算式や行数から秘密が推測できないか確認。\n\n企業資料：原価率・取引条件・独自計算・プロジェクト名・表間の関係も機密になり得ます。\n\nAI等への共有は組織の規則に従い、保存後のファイル全体を確認してください。")
+        messagebox.showinfo("共有前の確認","通常の利用例：一般的なアンケート、受付名簿、教員個人の採点表。値を架空化し、項目名や式が非機密なら通常の利用対象です。\n\n別途確認：社外秘の名称、企業独自の原価計算・契約条件など。\n\n出力対象外：学校としての入学選考・合否判定。\n\n共有先の規則に従い、保存後の出力を確認してください。")
 
     def show_notices(self):
         items=notices(self.project) if self.project else []
@@ -411,14 +411,40 @@ class StudioApp:
             self.status.set(f"更新候補 {c.version} が見つかりました。")
             if automatic:return
             if isinstance(c,evaluation_feed.Evaluation):
-                self.status.set(f"評価版 v{c.version} を取得できます。署名未整備のため手動更新です。")
-                self.open_evaluation_page(c.url);return
+                if messagebox.askyesno("評価版の更新",f"v{c.version} をアプリ内で取得し、配布ハッシュを確認しますか？\n\n未署名評価版のため、インストールは取得後にご自身で行います。"):
+                    self.download_evaluation(c)
+                return
             if not update.installed():
                 messagebox.showinfo("更新","インストール済みの現行版から署名付き更新を適用してください。");return
             if not TRUSTED_SIGNER_SHA256:
                 messagebox.showwarning("更新保留","署名の信頼設定が未整備です。更新の取得・適用は保留します。");return
             if messagebox.askyesno("更新確認",f"v{c.version} を取得し署名を確認して更新しますか？"):
                 self.download_online(c)
+        threading.Thread(target=worker,daemon=True).start()
+        self.root.after(100,poll)
+
+    def download_evaluation(self,c):
+        if self.project is not None or self.update_busy or self.input_busy or not isinstance(c,evaluation_feed.Evaluation):return
+        self.update_busy=True
+        q=queue.Queue()
+        self.status.set("評価版を取得・検証しています…")
+        def worker():
+            try:q.put((True,evaluation_feed.download(c)))
+            except Exception:q.put((False,None))
+        def poll():
+            try:ok,p=q.get_nowait()
+            except queue.Empty:
+                self.root.after(100,poll);return
+            self.update_busy=False
+            if ok and self.project is None:
+                self.status.set(f"v{c.version} の取得・ハッシュ確認完了。現在の版は変更していません。")
+                if messagebox.askyesno("取得完了","配布ハッシュを確認しました。未署名の評価版です。保存先を開き、組織の規則に従ってSetupを実行してください。\n\n保存先を開きますか？"):
+                    try:os.startfile(str(p.parent))
+                    except OSError:messagebox.showerror("更新","保存先を開けませんでした。更新フォルダーから確認してください。")
+            else:
+                self.status.set("評価版の取得に失敗しました。現在の版を維持します。")
+                if messagebox.askyesno("取得停止","取得または整合性検査に失敗しました。ブラウザーで配布ページを開きますか？"):
+                    self.open_evaluation_page(c.url)
         threading.Thread(target=worker,daemon=True).start()
         self.root.after(100,poll)
 

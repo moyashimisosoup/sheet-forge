@@ -28,3 +28,29 @@ class EvaluationFeedTests(unittest.TestCase):
         self.assertEqual(result.version,"0.1.9")
         self.assertEqual(reader.call_count,2)
         self.assertTrue(reader.call_args_list[0].args[0].startswith(f"repos/{REPO}/actions/workflows/test.yml/"))
+
+    def test_extract_setup(self):
+        import hashlib
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from sheet_forge.evaluation_feed import extract_setup
+        candidate=select_artifact(self.run,[self.asset],"0.1.8",self.now)
+        name="SheetForge-Setup-0.1.9.exe"
+        data=b"synthetic executable placeholder"
+        with tempfile.TemporaryDirectory() as d:
+            d=Path(d)
+            def make(checksum, extra=False):
+                with zipfile.ZipFile(d/"a.zip","w") as z:
+                    z.writestr(name,data)
+                    z.writestr("SETUP-SHA256.txt",checksum+"  "+name+"\n")
+                    z.writestr("BUILD-INFO.json","{}")
+                    z.writestr("SheetForge-synthetic-acceptance.xlsx",b"fixture")
+                    if extra:z.writestr("../escape",b"x")
+            make(hashlib.sha256(data).hexdigest())
+            extract_setup(d/"a.zip",candidate,d/"setup.exe")
+            self.assertEqual((d/"setup.exe").read_bytes(),data)
+            make("b"*64)
+            with self.assertRaises(UpdateError):extract_setup(d/"a.zip",candidate,d/"bad.exe")
+            make(hashlib.sha256(data).hexdigest(),True)
+            with self.assertRaises(UpdateError):extract_setup(d/"a.zip",candidate,d/"escape.exe")

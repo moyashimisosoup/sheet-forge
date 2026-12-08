@@ -13,3 +13,7 @@ App Factory main 2482399d6a0a524c89750f67cf34f7531ff8ffeb の評価キット・a
 
 ## v0.1.8 評価版の更新入口
 Releasesが空でpin未設定の間も、入力画面・更新メニューから最新版を確認できるようにする。既存のGitHub CLI認証で固定Private repo/test.ymlの直近3成功runを調べ、同一repoのmain pushまたは承認された開発ブランチPR、成功状態、artifact名/版/期限/サイズ/digest/run紐付を検査。評価版はブラウザーでartifactを取得し、利用者が別途Setupを実行する。未署名自動適用、署名ゲート緩和、トークン取得は行わない。CLI未導入/認証失敗時は固定Actionsページへの明示確認付き入口。自動確認は既定OFF・Excel未ロード時のみ。実際のPrivate認証接続は実機検収。正式署名済みReleasesが使用可能な場合は既存の署名付きstageを優先する。
+
+
+## v0.1.10 評価版取得
+KOMU DESKの評価版は固定Public Releaseとdigest、明示承認、旧版保持で運用するが、Sheet ForgeはPrivateかつ署名必須の適用規約を維持する。既存gh認証でActions artifactを明示取得し、サイズ上限、外側GitHub SHA256、ZIPの固定4ファイル、Setupの内側SHA256を検証。新規ローカルフォルダーにSetupのみ取り出す。未署名の実行は利用者の手動操作のみ。署名付き更新の自動取得・適用経路は従来どおり。署名pin未設定、正式な自動適用と実認証ダウンロードは未検収。

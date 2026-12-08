@@ -1,14 +1,20 @@
-"""Authenticated CI evaluation discovery; never downloads or executes unsigned code.
+"""Authenticated CI evaluation discovery and verified manual-download staging.
 
-Only a fixed repository/workflow/branch and successful runs. Browser-mediated
-manual installation is distinct from pinned, signed Release updates.
+Only a fixed repository/workflow/branch and successful runs. Never executes
+unsigned code. Manual installation is distinct from pinned signed updates.
 """
 from dataclasses import dataclass
 from datetime import datetime,timezone
 import json
 import re
+import hashlib
+import os
+import shutil
+import tempfile
+import zipfile
+from pathlib import Path
 from . import private_feed
-from .update import UpdateError, high_water, version_tuple, LIMIT, inbox
+from .update import UpdateError, high_water, version_tuple, LIMIT, inbox, _safe_local
 
 REPO=private_feed.REPO
 BRANCH="feature/m1-m2-synthetic-core"
@@ -25,6 +31,7 @@ class Evaluation:
     run_id: int
     artifact_id: int
     digest: str
+    size: int
     @property
     def url(self):
         return f"https://github.com/{REPO}/actions/runs/{self.run_id}/artifacts/{self.artifact_id}"
@@ -57,7 +64,7 @@ def select_artifact(run, artifacts, current, now=None):
         try:
             if datetime.fromisoformat(a["expires_at"].replace("Z","+00:00"))<=now:continue
         except (KeyError,ValueError,TypeError,AttributeError):continue
-        choices.append(Evaluation(m.group(1),run["id"],a["id"],a["digest"]))
+        choices.append(Evaluation(m.group(1),run["id"],a["id"],a["digest"],a["size_in_bytes"]))
     if len(choices)>1:raise UpdateError("Ambiguous evaluation package")
     return choices[0] if choices else None
 
@@ -80,3 +87,48 @@ def check(current=None):
         a=select_artifact(run,data.get("artifacts"),current)
         if a:found.append(a)
     return max(found,key=lambda a:(version_tuple(a.version),a.run_id)) if found else None
+
+def extract_setup(archive, candidate, dest):
+    """Only extract the exact expected executable, never extractall."""
+    name=f"SheetForge-Setup-{candidate.version}.exe"
+    expected={name,"SETUP-SHA256.txt","BUILD-INFO.json","SheetForge-synthetic-acceptance.xlsx"}
+    with zipfile.ZipFile(archive) as z:
+        members=z.infolist()
+        if len(members)!=len(expected) or {m.filename for m in members}!=expected:
+            raise UpdateError("Unexpected artifact members")
+        if any(m.is_dir() or m.flag_bits&1 or m.file_size<1 or m.file_size>LIMIT or (m.external_attr>>16)&0o170000 not in (0,0o100000) for m in members):
+            raise UpdateError("Invalid artifact member")
+        if sum(m.file_size for m in members)>LIMIT:raise UpdateError("Expanded artifact too large")
+        if z.getinfo("SETUP-SHA256.txt").file_size>4096:raise UpdateError("Checksum too large")
+        lines=z.read("SETUP-SHA256.txt").decode("utf-8-sig").splitlines()
+        hashes=[m.group(1) for line in lines if (m:=re.fullmatch(r"([a-f0-9]{64})  "+re.escape(name),line))]
+        if len(hashes)!=1:raise UpdateError("Missing setup checksum")
+        h=hashlib.sha256()
+        with z.open(name) as src,dest.open("xb") as out:
+            total=0
+            while chunk:=src.read(65536):
+                total+=len(chunk)
+                if total>z.getinfo(name).file_size or total>LIMIT:raise UpdateError("Expanded setup too large")
+                out.write(chunk);h.update(chunk)
+            if total!=z.getinfo(name).file_size or h.hexdigest()!=hashes[0]:raise UpdateError("Setup checksum mismatch")
+
+def download(candidate):
+    """Explicitly requested retrieval of verified unsigned Setup, for manual use only."""
+    if not isinstance(candidate,Evaluation) or check()!=candidate:raise UpdateError("Evaluation changed")
+    root=inbox()
+    if shutil.disk_usage(root).free < LIMIT*2:raise UpdateError("Insufficient disk space")
+    name=f"SheetForge-Setup-{candidate.version}.exe"
+    # Unique directory avoids overwriting a previously downloaded candidate.
+    final=Path(tempfile.mkdtemp(prefix="evaluation-",dir=root))
+    try:
+        _safe_local(final)
+        with tempfile.TemporaryDirectory(prefix="fetch-",dir=root) as temp:
+            temp=Path(temp); archive=temp/"artifact.zip"
+            private_feed._run_binary(["api","--hostname","github.com",f"repos/{REPO}/actions/artifacts/{candidate.artifact_id}/zip"],temp,archive,candidate.size)
+            with archive.open("rb") as f:
+                if "sha256:"+hashlib.file_digest(f,"sha256").hexdigest()!=candidate.digest:raise UpdateError("Artifact digest mismatch")
+            extract_setup(archive,candidate,final/name)
+        return final/name
+    except Exception:
+        shutil.rmtree(final)
+        raise
