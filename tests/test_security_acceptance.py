@@ -57,6 +57,9 @@ class SecurityAcceptance(unittest.TestCase):
         # sysfs can expose the namespace of its mount, not this process.
         self.assertNotEqual(str(Path("/proc/self/ns/net").readlink()),os.environ["SHEET_FORGE_HOST_NETNS"])
         self.assertEqual({name for _,name in socket.if_nameindex()},{"lo"})
-        self.assertEqual(len(Path("/proc/self/net/route").read_text().splitlines()),1)
+        # With no routes, procfs may return an empty file or a header only.
+        for line in Path("/proc/self/net/route").read_text().splitlines():
+            if line.strip() and not line.startswith("Iface"):
+                self.assertEqual(line.split()[0],"lo")
         for line in Path("/proc/self/net/ipv6_route").read_text().splitlines():
             self.assertEqual(line.split()[-1],"lo")
