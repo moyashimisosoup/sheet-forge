@@ -5,6 +5,7 @@ from pathlib import Path
 import tkinter as tk
 from sheet_forge.gui import StudioApp
 from sheet_forge.core import save_candidate
+from sheet_forge.studio import load_project
 from openpyxl import Workbook, load_workbook
 
 def run():
@@ -43,5 +44,33 @@ def run():
             app.reset()
             if app.candidate is not None:
                 raise RuntimeError("Reset failed")
+            # Drive the actual GUI selection, preview, masked source and per-table rules.
+            multi=Path(d)/"multi.xlsx"
+            w=Workbook();s=w.active
+            s["A1"]="管理ID";s["A2"]="ZZ-1001";s["A3"]="ZZ-1002"
+            s["C1"]="区分";s["C2"]="SyntheticChoiceOne";s["C3"]="SyntheticChoiceTwo"
+            s["A6"]="備考";s["A7"]="SyntheticNote"
+            w.save(multi);w.close()
+            project=load_project(multi,{1:["A1:A3","C1:C3","A6:A7"]})
+            app.path=multi;app.project=project;app.populate()
+            app.sheets.selection_clear(0,"end");app.sheets.selection_set(1);app.choose_sheet()
+            assert app.active.key==project.regions[1].key
+            values=app.source_table.item(app.source_table.get_children()[1],"values")
+            assert "SyntheticChoiceOne" not in str(values)
+            app.show_source.set(True);app.render_source()
+            values=app.source_table.item(app.source_table.get_children()[1],"values")
+            assert "SyntheticChoiceOne" in str(values)
+            app.region_count.set("4");app.apply_region_count()
+            app.same_rows.set(True)
+            app.category_count.set("4");app.kind.set("選択肢");app.apply()
+            with patch("sheet_forge.gui.messagebox.showerror",side_effect=RuntimeError("GUI multi preview error")):
+                app.preview()
+            assert app.candidate and app.report["regions"]==3
+            assert app.report["generated_rows"]==[2,4,1]
+            assert app.report["sheets"]==1
+            assert "SyntheticChoiceOne" not in app.preview_text.get("1.0","end")
+            assert "Group-4" in app.preview_text.get("1.0","end")
+            app.reset()
+            assert not app.show_source.get() and not app.source_table.get_children()
         finally:
             root.destroy()

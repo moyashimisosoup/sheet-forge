@@ -8,7 +8,7 @@ import os
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
-from sheet_forge.core import save_candidate, KINDS
+from sheet_forge.core import save_candidate, KINDS, ForgeError
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 from sheet_forge.studio import load_project, scan_layouts, build, Rule
@@ -474,7 +474,7 @@ class StudioApp:
             new=load_project(self.path,chosen,depths)
         except Exception:
             messagebox.showerror("範囲エラー","範囲・非表示・結合セルを確認してください。"); return
-        self.invalidate(); self.project=new; self.rules={}; self.approved_sheets=set(); self.region_rows={}; self.populate()
+        self.invalidate(); self.project=new; self.rules={}; self.approved_sheets=set(); self.region_rows={}; self.show_source.set(False); self.populate()
         self.status.set("範囲を更新しました。安全のためすべての保持承認・規則をリセットしました。")
 
     def preview(self):
@@ -499,8 +499,19 @@ class StudioApp:
             self.preview_text.insert("1.0","\n".join(chunks)+"\n"+json.dumps(report,ensure_ascii=False,indent=2))
             self.preview_text.configure(state="disabled"); self.tabs.select(2)
             self.status.set("候補生成・基本検査完了。プレビューは先頭10行です。全体の人手確認が必要です。")
+        except ForgeError as exc:
+            messages={
+                "Generated regions overlap or exceed bounds; reduce rows or stack regions":"生成する表が重なっています。表ごとの行数を減らすか、セル位置維持を解除してください。",
+                "Source text collision; candidate blocked":"元の文字列と一致する生成結果が見つかったため停止しました。保持範囲と生成規則を見直してください。",
+                "ID capacity or source collision: choose a longer pattern":"IDの候補数が足りないか元IDと衝突しました。ID形式を長くするか生成行数を減らしてください。",
+                "Retention requires explicit approval, safe literal values and matching original row count":"元値を保持する列は元の可視行数と一致させ、明示承認してください。",
+                "Each relational group requires one nonempty primary":"連動グループには主キーを1列だけ指定してください。参照キーがある場合は主キーの行数が必要です。",
+                "Inconsistent linked ID pattern or storage type":"連動グループのID形式と数値/文字の型を統一してください。",
+                "Output cell limit":"生成範囲が大きすぎます。表範囲または行数を縮小してください。",
+            }
+            messagebox.showerror("生成停止",messages.get(str(exc),"規則、範囲、元情報との一致、生成行数を確認してください。"))
         except Exception:
-            messagebox.showerror("生成停止","規則、IDの容量、元情報との一致、生成行数を確認してください。")
+            messagebox.showerror("生成停止","規則、範囲、元情報との一致、生成行数を確認してください。")
 
     def save(self):
         if self.candidate is None or not self.review.get(): return
