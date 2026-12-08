@@ -18,7 +18,7 @@ from sheet_forge.launcher import signal_ready
  
 KINDS_JA = {"name":"氏名","kana":"フリガナ","email":"メール","phone":"電話",
 "address":"住所","id":"ID","category":"選択肢","date":"日付","number":"数値",
-"bool":"真偽値","text":"自由記述","blank":"空欄化","remove":"除外"}
+bool":"真偽値","text":"自由記述","blank":"空欄化","remove":"除外","retain":"元値を保持（要承認）"}
 REVERSE = {v:k for k,v in KINDS_JA.items()}
 
 class StudioApp:
@@ -136,7 +136,7 @@ class StudioApp:
         self.preview_text.pack(fill="both",expand=True)
         self.preview_text.configure(takefocus=True)
         self.review=tk.BooleanVar()
-        ttk.Checkbutton(result,text="出力全体を別途確認する必要があることを理解した",variable=self.review,command=self.refresh_save).pack(anchor="w",pady=5)
+        ttk.Checkbutton(result,text="保持した元値も含め、出力全体を別途確認する必要があることを理解した",variable=self.review,command=self.refresh_save).pack(anchor="w",pady=5)
         self.status=tk.StringVar(value="架空のExcelで評価してください。実データは使用しないでください。")
         ttk.Label(root,textvariable=self.status,padding=(16,8),wraplength=1000).pack(fill="x")
 
@@ -404,7 +404,16 @@ class StudioApp:
             if not 0<=blank<=1000:raise ValueError()
         except ValueError:
             messagebox.showerror("規則","選択肢数は1〜32、空欄間隔は0〜1000です。");return
-        self.rules[(self.active.sheet,col)]=Rule(k,self.pattern.get().strip() if k=="id" else "",self.keep.get(),self.link.get().strip() if k=="id" else "",count,{"行連動":"row","主キー":"primary","参照キー":"foreign"}[self.role.get()] if k=="id" else "row",blank)
+        retain=False
+        if k=="retain":
+            f=next(x for x in self.active.fields if x.column==col)
+            if not f.retention_safe:
+                messagebox.showerror("元値保持","数式・エラー・非対応値を含む列は保持できません。");return
+            if not messagebox.askyesno("元値保持の承認","選んだ列の元の値を出力します。選択範囲の全セルが機密情報を含まないと確認しましたか？ 実データの利用はまだ禁止です。"):
+                return
+            retain=True;blank=0
+            self.same_rows.set(True)
+        self.rules[(self.active.sheet,col)]=Rule(k,self.pattern.get().strip() if k=="id" else "",self.keep.get(),self.link.get().strip() if k=="id" else "",count,{"行連動":"row","主キー":"primary","参照キー":"foreign"}[self.role.get()] if k=="id" else "row",blank,retain)
         self.invalidate(); self.choose_sheet()
         if self.table.exists(str(col)):
             self.table.selection_set(str(col)); self.table.see(str(col)); self.choose_field()

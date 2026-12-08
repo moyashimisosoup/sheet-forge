@@ -23,6 +23,13 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
       - run: python -m compileall -q sheet_forge run_sheet_forge.py run_launcher.py
+      - name: Verify synthetic processing in isolated Linux network namespace
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHON="$(command -v python)"
+          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env SHEET_FORGE_NETNS=1 "$PYTHON" -m unittest discover -s tests -v
   windows-candidate:
     needs: test
     runs-on: windows-2025

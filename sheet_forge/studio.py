@@ -4,6 +4,8 @@ import io
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
+import math
 from collections import Counter
 from pathlib import Path
 from .core import _check_zip
@@ -95,6 +97,8 @@ class Field:
     category_count: int = 3
     numeric_id: bool = False
     list_validation: bool = False
+    retained_values: tuple = field(default=(),repr=False)
+    retention_safe: bool = False
 
 @dataclass(frozen=True)
 class Region:
@@ -135,6 +139,17 @@ class Rule:
     category_count: int = 0
     link_role: str = "row"
     blank_every: int = 0
+    approved_retention: bool = False
+
+def _retainable(cell):
+    v=cell.value
+    if cell.data_type in {"f","e"}:return False
+    if v is None or type(v) is bool:return True
+    if type(v) is str:return len(v)<=512 and not any(ord(c)<32 and c not in "\t\n\r" for c in v)
+    if type(v) is int:return abs(v)<10**15
+    if type(v) is float:return math.isfinite(v) and abs(v)<10**15
+    if type(v) in (date,datetime,time,timedelta):return getattr(v,"tzinfo",None) is None
+    return False
 
 def _header_depth(ws, box):
     """Infer only a bounded leading merged header; manual selection can override."""
@@ -284,7 +299,9 @@ def load_project(path: Path, selections: dict[int,str] | None = None,
                     edges = (h.border.left,h.border.right,h.border.top,h.border.bottom)
                     border = any(e is not None and e.style in {"thin","medium","thick","dotted","dashed","double"} for e in edges)
                     fields.append(Field(c,kind,fmt,pattern,width,label,bool(h.font.bold),align(h),border,
-                                        bool(sample.font.bold) if sample else False,align(sample),count,numeric_id,bool(list_count)))
+                                        bool(sample.font.bold) if sample else False,align(sample),count,numeric_id,bool(list_count),
+                                        tuple(x.value for x in vals) if all(_retainable(x) for x in vals) else (),
+                                        all(_retainable(x) for x in vals)))
                     if label:
                         approved_header_positions.add((h.row,h.column))
                         headings.update(_tokens(label))
@@ -339,11 +356,14 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
         raise ForgeError("Unknown rule or sheet")
     if sum((r.right*(r.top+r.header_depth-1+counts[r.sheet]) if preserve_coordinates else len(r.fields)*(r.header_depth+counts[r.sheet])) for r in project.regions)>MAX_CELLS or any(r.top+r.header_depth-1+counts[r.sheet]>MAX_ROWS for r in project.regions):
         raise ForgeError("Output cell limit")
-    allowed = KINDS|{"blank","remove"}
+    allowed = KINDS|{"blank","remove","retain"}
     groups={}
     for r in project.regions:
         for f in r.fields:
             rule=rules.get((r.sheet,f.column),Rule(f.kind,f.pattern))
+            if rule.kind=="retain" and (not rule.approved_retention or not f.retention_safe or counts[r.sheet]!=r.visible_rows or len(f.retained_values)!=counts[r.sheet] or rule.blank_every or rule.link):
+                raise ForgeError("Retention requires explicit approval, safe literal values and matching original row count")
+            if rule.approved_retention and rule.kind!="retain":raise ForgeError("Unexpected retention approval")
             if rule.link_role not in {"row","primary","foreign"} or (rule.link_role!="row" and (rule.kind!="id" or not rule.link)) or type(rule.blank_every) is not int or not 0<=rule.blank_every<=1000 or (rule.link and rule.blank_every):
                 raise ForgeError("Invalid relationship or missingness rule")
             if rule.link:
@@ -390,6 +410,8 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
     links = {}
     expected = []
     output_schema=[]
+    retained_cells={}
+    retained_columns=0
     try:
         for i,r in enumerate(project.regions,1):
             title = r.label if r.sheet in approved_sheets else f"Sheet_{i:02d}"
@@ -443,6 +465,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                     side=Side(style="thin",color="A0A0A0")
                     cell.border=Border(left=side,right=side,top=side,bottom=side)
                 ws.column_dimensions[get_column_letter(outcol)].width=f.width
+                if rule.kind=="retain":retained_columns+=1
                 output_fields.append({"column":outcol,"label":label,"header_row":label_row,"kind":rule.kind,"number_format":f.fmt,"id_pattern":(rule.pattern or "UUUU-DDDDDD") if rule.kind=="id" else None,"category_count":(rule.category_count or f.category_count) if rule.kind=="category" else None,"link_role":rule.link_role,"link_group":list(groups).index(rule.link)+1 if rule.link else None,"blank_every":rule.blank_every})
                 for n in range(1,counts[r.sheet]+1):
                     if rule.kind=="blank" or (rule.blank_every and n%rule.blank_every==0):
@@ -458,6 +481,9 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                         if f.numeric_id and set(pat)=={"D"}: v=int(v)
                     elif rule.kind=="category":
                         v=f"Group-{(n-1)%(rule.category_count or f.category_count)+1}"
+                    elif rule.kind=="retain":
+                        v=f.retained_values[n-1]
+                        retained_cells[(title,header_row+n,outcol)]=v
                     else: v=_value(rule.kind,n)
                     cell = _literal(ws,header_row+n,outcol,v)
                     cell.number_format = "yyyy-mm-dd" if rule.kind=="date" else f.fmt
@@ -501,10 +527,20 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
         # Exact short-text and bounded whole-source substring checks, not anonymization proof.
         audit=TextAudit(project.sensitive | (project.headings-approved))
         for ws in check.worksheets:
-            for v in [ws.title]+[c.value for row in ws.iter_rows() for c in row]:
-                if isinstance(v,str):
-                    n=_normal(v)
-                    if audit.matches(n):
+            if audit.matches(_normal(ws.title)):
+                raise ForgeError("Source text collision; candidate blocked")
+            for row in ws.iter_rows():
+                for c in row:
+                    key=(ws.title,c.row,c.column)
+                    if key in retained_cells:
+                        expected_value=retained_cells[key]
+                        # Date-only values can reopen as midnight datetime; do not coerce other types.
+                        if type(expected_value) is date and type(c.value) is datetime:
+                            if c.value.time()!=time() or c.value.date()!=expected_value:raise ForgeError("Retained cell mismatch")
+                        elif c.value!=expected_value or (type(expected_value) is bool and type(c.value) is not bool):
+                            raise ForgeError("Retained cell mismatch")
+                        continue
+                    if isinstance(c.value,str) and audit.matches(_normal(c.value)):
                         raise ForgeError("Source text collision; candidate blocked")
         for ws in check.worksheets:
             if any(c.data_type=="f" or c.comment or c.hyperlink for row in ws.iter_rows() for c in row):
@@ -513,6 +549,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
         check.close()
     return raw,{"status":"review_required","sheets":len(expected),"requested_rows":rows,"generated_rows":list(counts.values()),"preserve_coordinates":preserve_coordinates,
                 "output_schema":{"schema_version":1,"status":"review_required","sheets":output_schema},
+                "retained_columns":retained_columns,"retained_cells":len(retained_cells),
                 "checks":["fresh_workbook","zip_allowlist","relationship_and_content_type_audit","reopened","normalized_exact_and_bounded_substring_collision"],
                 "limitations":["not anonymous by guarantee","numeric non-ID values, arbitrary fragments and indirect identifiers not comprehensively audited",
-                               "user review mandatory","synthetic fixtures only"]}
+                               "user review mandatory; explicitly retained cells contain original values","synthetic fixtures only"]}

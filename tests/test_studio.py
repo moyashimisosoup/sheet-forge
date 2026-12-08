@@ -180,3 +180,27 @@ class StudioTests(unittest.TestCase):
         w=load_workbook(io.BytesIO(raw));s=w.active
         self.assertEqual([s["A2"].value,s["A3"].value],["AA-0002","AA-0003"])
         self.assertEqual([s["B2"].value,s["B3"].value],[2,3]);w.close()
+
+    def test_explicit_retention_and_scoped_audit(self):
+        p=self.p.parent/"retention.xlsx"
+        w=Workbook();s=w.active;s.append(["区分","備考"])
+        s.append(["ApprovedSyntheticCategory","ConfidentialSyntheticMemo"])
+        s.append(["AnotherApprovedCategory","PrivateSyntheticMemo"])
+        w.save(p);w.close()
+        project=load_project(p)
+        with self.assertRaises(ForgeError):build(project,None,{(1,1):Rule("retain")})
+        with self.assertRaises(ForgeError):build(project,3,{(1,1):Rule("retain",approved_retention=True)})
+        raw,report=build(project,None,{(1,1):Rule("retain",approved_retention=True)})
+        w=load_workbook(io.BytesIO(raw));self.assertEqual(w.active["A2"].value,"ApprovedSyntheticCategory")
+        self.assertNotEqual(w.active["B2"].value,"ConfidentialSyntheticMemo")
+        self.assertEqual(report["retained_columns"],1)
+        self.assertNotIn("ApprovedSyntheticCategory",str(report));w.close()
+        # Retaining the value in one cell must not exempt that source text elsewhere.
+        from dataclasses import replace
+        reg=project.regions[0];project.regions=(replace(reg,fields=(reg.fields[0],replace(reg.fields[1],label="ApprovedSyntheticCategory"))),)
+        with self.assertRaises(ForgeError):build(project,None,{(1,1):Rule("retain",approved_retention=True),(1,2):Rule("text",approved_label=True)})
+    def test_retention_rejects_formula(self):
+        p=self.p.parent/"formula.xlsx"
+        w=Workbook();w.active.append(["備考"]);w.active.append(["=1+1"]);w.save(p);w.close()
+        project=load_project(p)
+        with self.assertRaises(ForgeError):build(project,None,{(1,1):Rule("retain",approved_retention=True)})
