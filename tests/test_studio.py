@@ -320,3 +320,39 @@ class StudioTests(unittest.TestCase):
         w=load_workbook(io.BytesIO(raw));s=w.active
         self.assertEqual(s["A2"].value,1);self.assertEqual(s["A2"].number_format,"0")
         self.assertEqual(s["B2"].number_format,"@");w.close()
+
+    def test_structure_protection_and_local_notices(self):
+        from sheet_forge.privacy import build_protected,notices,standard_rules
+        from openpyxl.comments import Comment
+        from openpyxl.styles import Font
+        from openpyxl.worksheet.datavalidation import DataValidation
+        import json
+        p=self.p.parent/"protection.xlsx"
+        w=Workbook();s=w.active;s.title="社外秘_見本"
+        s["D4"]="管理ID";s["E4"]="原価率";s["F4"]="SyntheticLabel"
+        s["D5"]="ZX-0042";s["E5"]="=10*0.37";s["F5"]="SyntheticOption"
+        s["F5"].comment=Comment("SyntheticComment","SyntheticAuthor")
+        s["F5"].hyperlink="https://example.invalid/fixture"
+        s["D4"].font=Font(name="SyntheticFont",size=23,bold=True)
+        s.column_dimensions["D"].width=36
+        dv=DataValidation(type="list",formula1='"SyntheticOption,OtherSynthetic"')
+        s.add_data_validation(dv);dv.add("F5:F5")
+        h=w.create_sheet("Hidden");h.sheet_state="hidden";h["A1"]="SyntheticHidden"
+        w.save(p);w.close()
+        project=load_project(p)
+        self.assertTrue({"labels","formulas","comments","external","choices","hidden"}<=project.notices)
+        self.assertNotIn("Synthetic",str(notices(project)))
+        raw,report=build_protected(project)
+        w=load_workbook(io.BytesIO(raw));s=w.active
+        self.assertEqual(s.title,"Sheet_01")
+        self.assertEqual(s["A1"].value,"Field_001")
+        self.assertEqual(s.max_row,11);self.assertEqual(s.max_column,3)
+        self.assertEqual(s.column_dimensions["A"].width,15)
+        self.assertEqual(s["A1"].font.sz,11)
+        self.assertFalse(s.data_validations.dataValidation)
+        self.assertFalse(any(c.data_type=="f" for row in s for c in row))
+        self.assertEqual(report["generated_rows"],[10])
+        self.assertNotIn("Synthetic",json.dumps(report))
+        self.assertNotIn("notices",json.dumps(report))
+        w.close()
+        with self.assertRaises(ForgeError):standard_rules(project,{(1,4):Rule("retain",approved_retention=True)})

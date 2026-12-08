@@ -14,6 +14,7 @@ from sheet_forge.core import save_candidate, KINDS, ForgeError
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 from sheet_forge.studio import load_project, scan_layouts, build, Rule
+from sheet_forge.privacy import notices,build_protected,standard_rules
 from sheet_forge.version import VERSION, TRUSTED_SIGNER_SHA256
 from sheet_forge import update, private_feed
 from sheet_forge.launcher import signal_ready
@@ -138,9 +139,21 @@ class StudioApp:
         ttk.Checkbutton(self.layout_detail,text="配色を近似再現",variable=self.palette,command=self.invalidate).pack(anchor="w")
         self.keep_sheet=tk.BooleanVar()
         ttk.Checkbutton(self.layout_detail,text="元シート名を残す",variable=self.keep_sheet,command=self.sheet_approval).pack(anchor="w")
+        modes=ttk.Frame(center);modes.pack(fill="x",pady=(0,5))
+        ttk.Label(modes,text="出力モード").pack(side="left",padx=(0,6))
+        self.mode=tk.StringVar(value="標準")
+        self.mode_select=ttk.Combobox(modes,textvariable=self.mode,state="readonly",values=("標準","機密構造保護","カスタム"),width=15)
+        self.mode_select.pack(side="left")
+        self.mode_select.bind("<<ComboboxSelected>>",self.change_mode)
+        ttk.Button(modes,text="各モードの説明",command=self.mode_help).pack(side="right")
+        self.mode_hint=tk.StringVar(value="名簿・受付・得点一覧：項目名と位置を残し、値を架空化")
+        ttk.Label(center,textvariable=self.mode_hint,style="Hint.TLabel",wraplength=620).pack(anchor="w",pady=(0,4))
+        self.notice_count=tk.StringVar(value="構造の注意事項")
+        ttk.Button(center,textvariable=self.notice_count,command=self.show_notices).pack(anchor="w",pady=(0,5))
         heading=ttk.Frame(center);heading.pack(fill="x",pady=(0,5))
         self.default_headers=tk.BooleanVar(value=True)
-        ttk.Checkbutton(heading,text="項目名を残す（標準）",variable=self.default_headers,command=self.change_header_defaults).pack(side="left")
+        self.header_check=ttk.Checkbutton(heading,text="項目名を残す",variable=self.default_headers,command=self.change_header_defaults)
+        self.header_check.pack(side="left")
         ttk.Label(center,text="型は自動推定されます。必要な列だけ変更してください。",style="Hint.TLabel").pack(anchor="w",pady=(0,5))
         self.tabs=ttk.Notebook(center); self.tabs.pack(fill="both",expand=True)
         fields=ttk.Frame(self.tabs); source=ttk.Frame(self.tabs)
@@ -203,7 +216,8 @@ class StudioApp:
         ttk.Label(top,textvariable=self.output_summary).pack(side="left",padx=12)
         footer=ttk.Frame(result,padding=(0,8));footer.pack(side="bottom",fill="x")
         self.review=tk.BooleanVar()
-        ttk.Checkbutton(footer,text="出力内容と保持項目を確認した",variable=self.review,command=self.refresh_save).pack(anchor="w")
+        ttk.Checkbutton(footer,text="項目名・シート名・内部ルール等の機密性を確認した",variable=self.review,command=self.refresh_save).pack(anchor="w")
+        ttk.Button(footer,text="共有前に確認する内容",command=self.sharing_help).pack(anchor="w",pady=(2,0))
         ttk.Label(footer,text="共有前に保存したExcel全体を確認してください。プレビューは先頭10行です。",style="Hint.TLabel",wraplength=670).pack(anchor="w",pady=(2,6))
         buttons=ttk.Frame(footer);buttons.pack(fill="x")
         self.save_btn=ttk.Button(buttons,text="ダミーExcelを保存",style="Primary.TButton",command=self.save,state="disabled")
@@ -247,6 +261,26 @@ class StudioApp:
             self.rule_detail.grid_remove();self.rule_toggle.configure(text="詳細設定 ▸")
         else:
             self.rule_detail.grid(row=3,column=0,columnspan=3,sticky="ew");self.rule_toggle.configure(text="詳細設定 ▾")
+
+    def mode_help(self):
+        messagebox.showinfo("出力モード","標準：受付名簿・アンケート・得点一覧。項目名と位置を標準で維持し、値は架空化。元値保持は不可。\n\n機密構造保護：内部資料向け。項目名・ID形式・元件数・位置・結合・書式・関連規則を一般化。各表10行、基本的な型だけ維持。\n\nカスタム：列単位の詳細規則と、明示承認した元値保持。\n\nどのモードも機密性を保証しません。構造自体が秘密なら共有しないでください。")
+
+    def sharing_help(self):
+        messagebox.showinfo("共有前の確認","受付名簿：氏名・連絡先の値が架空化されていても、項目名に個人名や内部名称がないか確認。\n\n採点表・判定表：配点、合否条件、評価基準、計算式や行数から秘密が推測できないか確認。\n\n企業資料：原価率・取引条件・独自計算・プロジェクト名・表間の関係も機密になり得ます。\n\nAI等への共有は組織の規則に従い、保存後のファイル全体を確認してください。")
+
+    def show_notices(self):
+        items=notices(self.project) if self.project else []
+        messagebox.showinfo("構造の注意事項",("\n\n".join(items) if items else "定型検査で注意項目は検出されませんでした。")+"\n\n検査は機密性を判定するものではありません。項目名・件数・構造も必ず確認してください。")
+
+    def change_mode(self,event=None):
+        mode=self.mode.get()
+        self.invalidate()
+        self.mode_hint.set({"標準":"名簿・受付・得点一覧：項目名と位置を標準で残し、値を架空化",
+                            "機密構造保護":"名称・位置・書式・ID規則等を一般化。各表10行。個別設定は出力に反映しません。",
+                            "カスタム":"詳細規則・元値保持を個別設定。共有前の確認が必要です。"}[mode])
+        self.header_check.configure(state="disabled" if mode=="機密構造保護" else "normal")
+        if mode=="機密構造保護":self.status.set("機密構造保護モードでは個別規則を使わず、新しい簡略帳票を生成します。")
+        else:self.status.set("項目名・生成型を確認して生成してください。")
 
     def change_header_defaults(self):
         if not self.project:return
@@ -431,7 +465,8 @@ class StudioApp:
         self.sheets.delete(0,"end"); self.table.delete(*self.table.get_children())
         self.range_var.set(""); self.keep_sheet.set(False)
         self.schema_btn.configure(state="disabled")
-        self.default_headers.set(True)
+        self.default_headers.set(True);self.mode.set("標準");self.change_mode()
+        self.notice_count.set("構造の注意事項")
         self.show_page(0);self.status.set("Excelを選択してください。")
 
     def open(self):
@@ -521,6 +556,7 @@ class StudioApp:
             for f in r.fields:
                 self.rules.setdefault((r.key,f.column),Rule(f.kind,f.pattern,approved_label=self.default_headers.get()))
         self.summary.set(f"{len({r.sheet for r in self.project.regions})}シート / {len(self.project.regions)}表 / {sum(len(r.fields) for r in self.project.regions)}項目")
+        self.notice_count.set(f"構造の注意事項（{len(notices(self.project))}種類）")
         self.sheets.selection_set(0); self.choose_sheet();self.show_page(1)
 
     def render_source(self):
@@ -575,6 +611,8 @@ class StudioApp:
         except ValueError:
             messagebox.showerror("規則","選択肢数は1〜32、空欄間隔は0〜1000です。");return
         retain=False
+        if k=="retain" and self.mode.get()!="カスタム":
+            messagebox.showinfo("元値保持","元値を残すにはカスタムモードを選択してください。標準・機密構造保護では元値を残しません。");return
         if k=="retain":
             f=next(x for x in self.active.fields if x.column==col)
             if not f.retention_safe:
@@ -638,20 +676,25 @@ class StudioApp:
     def preview(self):
         if not self.project: return
         self.invalidate()
-        n=sum(bool(f.label) and self.rules.get((r.key,f.column),Rule(f.kind,f.pattern)).approved_label and self.rules.get((r.key,f.column),Rule(f.kind,f.pattern)).kind!="remove" for r in self.project.regions for f in r.fields)
-        if n and not messagebox.askyesno("項目名の確認",f"{n}項目の元の項目名を残します。項目名に機密情報が含まれていないことを確認しましたか？\n元のセル値は、個別に保持承認した列を除き架空データに置き換えます。"):
+        mode=self.mode.get()
+        n=0 if mode=="機密構造保護" else sum(bool(f.label) and self.rules.get((r.key,f.column),Rule(f.kind,f.pattern)).approved_label and self.rules.get((r.key,f.column),Rule(f.kind,f.pattern)).kind!="remove" for r in self.project.regions for f in r.fields)
+        if n and not messagebox.askyesno("項目名の確認",f"{n}項目の元の項目名を残します。個人名・未公開製品名・内部プロジェクト名・評価基準など、秘密にすべき項目名が含まれていないことを確認しましたか？\n元のセル値は、カスタムで個別に保持承認した列を除き架空化します。元の数式はコピーしません。"):
             self.status.set("項目名を確認するか、残さない設定に変更してください。");return
         try:
-            raw,report=build(self.project,None if self.same_rows.get() else int(self.rows.get()),self.rules,self.approved_sheets,preserve_coordinates=self.coordinates.get(),region_rows=self.region_rows,preserve_palette=self.palette.get())
+            if mode=="機密構造保護":raw,report=build_protected(self.project)
+            else:
+                if mode=="標準":standard_rules(self.project,self.rules)
+                raw,report=build(self.project,None if self.same_rows.get() else int(self.rows.get()),self.rules,self.approved_sheets,preserve_coordinates=self.coordinates.get(),region_rows=self.region_rows,preserve_palette=self.palette.get())
             self.candidate=raw;self.report=report
             self.output_regions=[(s["sheet_name"],r) for s in report["output_schema"]["sheets"] for r in s["regions"]]
             self.output_choice.configure(values=[f"{title} / 表 {r['region']}" for title,r in self.output_regions])
             self.output_choice.current(0);self.render_output()
-            self.output_summary.set(f"{report['sheets']}シート・{report['regions']}表・合計{sum(report['generated_rows'])}行")
+            self.output_summary.set(f"{mode} / {report['sheets']}シート・{report['regions']}表・合計{sum(report['generated_rows'])}行")
             self.show_page(2)
             self.status.set("架空データを生成しました。出力内容を確認し、ダミーExcelを保存してください。")
         except ForgeError as exc:
             messages={
+                "Source retention requires custom mode":"元値保持の設定が残っています。カスタムモードにするか、生成規則を架空化に戻してください。",
                 "Generated regions overlap or exceed bounds; reduce rows or stack regions":"生成する表が重なっています。表ごとの行数を減らすか、セル位置維持を解除してください。",
                 "Source text collision; candidate blocked":"元の文字列と一致する生成結果が見つかったため停止しました。保持範囲と生成規則を見直してください。",
                 "ID capacity or source collision: choose a longer pattern":"IDの候補数が足りないか元IDと衝突しました。ID形式を長くするか生成行数を減らしてください。",
@@ -679,7 +722,7 @@ class StudioApp:
 
     def save_schema(self):
         if self.candidate is None or self.report is None or not self.review.get():return
-        if not messagebox.askyesno("構造情報","項目型・構造にも機密性があります。生成したJSONを共有前に確認してください。"): return
+        if not messagebox.askyesno("構造情報","JSONにも項目名・型・列位置・生成規則などの情報が含まれます。内部名称や独自の判定条件などが含まれないか、共有前に内容を確認してください。"): return
         dest=filedialog.asksaveasfilename(defaultextension=".json",initialfile="schema-candidate.json",filetypes=[("JSON","*.json")])
         if not dest: return
         try:

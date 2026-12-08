@@ -1,4 +1,4 @@
-VERSION = "0.1.6"
+VERSION = "0.1.7"
 CHANNEL = "evaluation"
 # Production signing owner must review and commit the SHA-256 certificate pin.
 # Empty means no update may be executed, including unsigned evaluation builds.

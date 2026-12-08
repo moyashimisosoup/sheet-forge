@@ -3,6 +3,8 @@ from __future__ import annotations
 import io
 import re
 import unicodedata
+import zipfile
+from dataclasses import replace
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 import math
@@ -150,6 +152,7 @@ class Project:
     sensitive: set[str] = field(repr=False)
     headings: set[str] = field(repr=False)
     numeric_source: set[int] = field(default_factory=set,repr=False)
+    notices: frozenset[str] = field(default_factory=frozenset,repr=False)
 
     def schema(self):
         return {"schema_version":4,"status":"review_required","regions":[
@@ -273,6 +276,11 @@ def _propose_regions(ws):
         out.append((f"{get_column_letter(a)}{b}:{get_column_letter(c)}{d}",depth))
     return out
 
+def _sensitive_heading(label):
+    # Fixed caution markers only; not a personal-name or secrecy classifier.
+    n=_normal(label)
+    return any(x in n for x in ("社外秘","部外秘","機密","極秘","非公開","内部限定","confidential","restricted","secret","合否判定","評価基準","原価率","利益率","パスワード","password","api key","アクセストークン")) or bool(re.search(r"[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:0[0-9]{1,4}[- ]?)[0-9]{2,4}[- ][0-9]{4}",n))
+
 def load_project(path: Path, selections: dict[int,str | list[str]] | None = None,
                  header_depths: dict[int,int | list[int]] | None = None) -> Project:
     """Sheet indices refer to original workbook order, starting at 1.
@@ -289,6 +297,14 @@ def load_project(path: Path, selections: dict[int,str | list[str]] | None = None
         wb = load_workbook(io.BytesIO(raw), read_only=False, data_only=False, keep_links=False)
         regions, sensitive, headings = [], set(), set()
         numeric_source=set()
+        notices=set()
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            names=z.namelist()
+            if any(n.startswith("xl/externalLinks/") or n.endswith(".rels") and b'TargetMode="External"' in z.read(n) for n in names):
+                notices.add("external")
+            if any(n.startswith(("xl/pivot","xl/connections","xl/queryTables","xl/drawings/","xl/media/","xl/embeddings/","customXml/")) for n in names):
+                notices.add("embedded")
+        if wb.defined_names: notices.add("defined_names")
         header_depths=header_depths or {}
         if len(wb.worksheets)>MAX_SHEETS:
             raise ForgeError("Sheet limit")
@@ -304,6 +320,10 @@ def load_project(path: Path, selections: dict[int,str | list[str]] | None = None
             total += ws.max_row * ws.max_column
             if total > MAX_CELLS:
                 raise ForgeError("Total grid limit")
+            if ws.sheet_state!="visible" or any(d.hidden for d in ws.row_dimensions.values()) or any(d.hidden for d in ws.column_dimensions.values()):notices.add("hidden")
+            if ws.data_validations.dataValidation:notices.add("choices")
+            if len(ws.conditional_formatting):notices.add("conditional")
+            if _sensitive_heading(ws.title):notices.add("labels")
             active = ws.sheet_state == "visible" and (selections is None or idx in selections)
             boxes=[]
             if active:
@@ -368,6 +388,7 @@ def load_project(path: Path, selections: dict[int,str | list[str]] | None = None
                     vals = [ws.cell(j,c) for j in range(leaf+1,b+1)
                             if not (ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden)]
                     label = h.value if isinstance(h.value,str) and h.data_type!="f" else ""
+                    if _sensitive_heading(label):notices.add("labels")
                     kind = _classify(label, vals)
                     data = [x.value for x in vals if x.value is not None and x.data_type!="f"]
                     pattern = infer_pattern(data) if kind=="id" else ""
@@ -425,10 +446,13 @@ def load_project(path: Path, selections: dict[int,str | list[str]] | None = None
                         sensitive.update(_tokens(c.value))
                         if type(c.value) in (int,float) and 0<=c.value<10**12 and int(c.value)==c.value:
                             numeric_source.add(int(c.value))
+                    if c.data_type=="f":notices.add("formulas")
                     if c.comment:
+                        notices.add("comments")
                         sensitive.update(_tokens(c.comment.text))
                         sensitive.update(_tokens(c.comment.author))
                     if c.hyperlink:
+                        notices.add("external")
                         sensitive.update(_tokens(c.hyperlink.target))
                     if _safe_format(c.number_format)=="General" and c.number_format!="General":
                         sensitive.update(_tokens(c.number_format))
@@ -438,7 +462,7 @@ def load_project(path: Path, selections: dict[int,str | list[str]] | None = None
             raise ForgeError("Selection references missing or hidden sheet")
         if not regions:
             raise ForgeError("No visible supported region")
-        return Project(tuple(regions),sensitive,headings,numeric_source)
+        return Project(tuple(regions),sensitive,headings,numeric_source,frozenset(notices))
     except ForgeError:
         raise
     except Exception:

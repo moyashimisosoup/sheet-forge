@@ -85,6 +85,11 @@ def run():
             assert all(r.approved_label for r in app.rules.values())
             app.batch_labels(False);assert not any(r.approved_label for r in app.rules.values())
             app.default_headers.set(True);app.change_header_defaults();assert all(r.approved_label for r in app.rules.values())
+            app.mode.set("機密構造保護");app.change_mode()
+            with patch("sheet_forge.gui.messagebox.showerror",side_effect=RuntimeError("Protected GUI error")):app.preview()
+            assert app.candidate and app.report["generated_rows"]==[10]
+            assert app.report["output_schema"]["sheets"][0]["fields"][0]["label"]=="Field_001"
+            app.mode.set("標準");app.change_mode()
             with patch("sheet_forge.gui.messagebox.askyesno",return_value=False):app.preview()
             assert app.candidate is None and app.page==1
             app.reset()

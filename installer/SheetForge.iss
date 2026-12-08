@@ -8,10 +8,10 @@
   #error LauncherFile is required
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.1.6"
+  #define AppVersion "0.1.7"
 #endif
 #ifndef VersionRank
-  #define VersionRank "106"
+  #define VersionRank "107"
 #endif
 
 [Setup]
