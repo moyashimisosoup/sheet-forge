@@ -2,7 +2,7 @@
 
 Excelメタデータ取得・架空データ作成機。元データをAIや外部サービスへ提供せず、構造を保った合成テスト用ワークブックと構造仕様を生成するローカルファーストの開発支援ツール。
 
-状態: Windows評価版開発中。v0.1.1 の署名テスト・Setup総合CI 47953451595 合格。正式署名・実機検収・機密実データ利用は未承認。APP-ID: APP-037（Session Deck台帳登録・読戻し済み）。
+状態: v0.1.4 実用検収候補。v0.1.3 CI全成功（47962295151）。v0.1.4は最新CIで検証。正式署名・Windows物理検収・機密実データ利用は別判定。APP-ID: APP-037（Session Deck台帳登録・読戻し済み）。
 - [初期設計](docs/DESIGN.md)
 - [安全要件・検収](docs/SECURITY.md)
 - [実機検収](docs/WINDOWS_ACCEPTANCE.md)
@@ -14,3 +14,6 @@ Excelメタデータ取得・架空データ作成機。元データをAIや外�
 対象はまず Windows の完全オフライン利用、xlsx。元ファイルを読み取り専用とし、出力は新規生成。実データ、実物帳票、対応表をGitHubやAIに渡さない。実行可能な評価版あり。合成データ専用。更新通信は利用者の明示同意でExcel未ロード時に限定。
 
 台帳: [Session Deck APP_PORTFOLIO](https://github.com/moyashimisosoup/session-deck/blob/main/docs/APP_PORTFOLIO.md)（公開可能な概要のみ）。登録コミット: ac853bfe9d0cc874e445f404b7ca166c8a863416。
+
+## 使い方
+Private Actionsの検収済みSetupを取得し、架空Excelで確認する。Excelを開く→表範囲/見出し行数を確認（複数表・候補提案）→生成型/詳細規則→プレビュー→出力全体の人手確認→別名保存。見出し・元値は既定で保持しない。承認した範囲だけ例外。評価用Setupには独立生成の検収用xlsxを同梱。元Excelや出力をAIに送る前に内容を確認する。

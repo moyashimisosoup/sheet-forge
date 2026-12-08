@@ -72,5 +72,12 @@ def run():
             assert "Group-4" in app.preview_text.get("1.0","end")
             app.reset()
             assert not app.show_source.get() and not app.source_table.get_children()
+            app.open_project(p)
+            app.table.selection_set(app.table.get_children());app.kind.set("数値");app.parameters.set("1,3,0");app.keep.set(False);app.apply()
+            assert len(app.rules)==2 and all(r.kind=="number" for r in app.rules.values())
+            with patch("sheet_forge.gui.messagebox.askyesno",return_value=True):app.batch_labels(True)
+            assert all(r.approved_label for r in app.rules.values())
+            app.batch_labels(False);assert not any(r.approved_label for r in app.rules.values())
+            app.reset()
         finally:
             root.destroy()

@@ -120,6 +120,9 @@ jobs:
             certutil.exe -delstore TrustedPublisher $t | Out-Null
             Remove-Item -LiteralPath "Cert:\CurrentUser\My\$t" -DeleteKey -ErrorAction SilentlyContinue
           }
+      - name: Generate independent synthetic acceptance workbook
+        shell: pwsh
+        run: python -m sheet_forge.fixture setup-dist/SheetForge-synthetic-acceptance.xlsx
       - name: Hash evaluation setup
         shell: pwsh
         run: |

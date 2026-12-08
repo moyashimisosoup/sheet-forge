@@ -293,3 +293,18 @@ class StudioTests(unittest.TestCase):
             with self.assertRaises(ForgeError):build(project,2,{**rules,(1,3):Rule("sum",parameters=invalid)})
         with self.assertRaises(ForgeError):build(project,2,{**rules,(1,1):Rule("number",parameters="2,1,0")})
         with self.assertRaises(ForgeError):build(project,2,{**rules,(1,2):Rule("retain",approved_retention=True)})
+
+    def test_proposals_and_acceptance_fixture(self):
+        from sheet_forge.fixture import create
+        from sheet_forge.studio import scan_layouts
+        p=self.p.parent/"acceptance.xlsx";create(p)
+        suggested=scan_layouts(p,proposals=True)
+        self.assertEqual(suggested[1][2],[("A1:F6",1)])
+        self.assertEqual(suggested[0][2],[("B2:D8",2),("F3:H7",1)])
+        selected={i:[a for a,b in v] for i,_,v in suggested}
+        depths={i:[b for a,b in v] for i,_,v in suggested}
+        project=load_project(p,selected,depths)
+        raw,report=build(project,None,preserve_coordinates=True)
+        self.assertEqual(report["regions"],3)
+        self.assertEqual(report["sheets"],2)
+        self.assertNotIn("FictionalCanaryPerson",str(report))

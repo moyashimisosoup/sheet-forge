@@ -184,7 +184,7 @@ def _header_depth(ws, box):
         raise ForgeError("Select header depth and range")
     return depth
 
-def scan_layouts(path: Path):
+def scan_layouts(path: Path, *, proposals=False):
     """Local, bounded recovery screen when automatic table inference cannot proceed."""
     wb=None
     try:
@@ -199,7 +199,7 @@ def scan_layouts(path: Path):
             total+=ws.max_row*ws.max_column
             if ws.max_row>MAX_ROWS or ws.max_column>MAX_COLS or total>MAX_CELLS: raise ForgeError("Grid limit")
             if ws.sheet_state=="visible":
-                result.append((i,ws.title,ws.calculate_dimension()))
+                result.append((i,ws.title,_propose_regions(ws) if proposals else ws.calculate_dimension()))
         return result
     except Exception:
         raise ForgeError("Unable to inspect workbook layout") from None
@@ -208,6 +208,53 @@ def scan_layouts(path: Path):
 
 def _overlap(a,b):
     return a[0]<=b[2] and b[0]<=a[2] and a[1]<=b[3] and b[1]<=a[3]
+
+def _propose_regions(ws):
+    """Suggestions only; never applied without explicit range confirmation."""
+    occupied=[(c.column,c.row) for row in ws.iter_rows() for c in row if c.value is not None]
+    if not occupied:return [(ws.calculate_dimension(),1)]
+    merges=[(m.min_col,m.min_row,m.max_col,m.max_row) for m in ws.merged_cells.ranges]
+    for a,b,c,d in merges:
+        if ws.cell(b,a).value is not None:
+            occupied.extend(((a,b),(c,d)))
+    def bounds(points):
+        return min(x for x,y in points),min(y for x,y in points),max(x for x,y in points),max(y for x,y in points)
+    declared=[]
+    for table in ws.tables.values():
+        if len(declared)>=8:declared=[];break
+        box=range_boundaries(table.ref)
+        if not all(type(x) is int for x in box) or not (1<=box[0]<=box[2]<=ws.max_column and 1<=box[1]<=box[3]<=ws.max_row) or any(_overlap(box,x) for x in declared):
+            declared=[];break
+        declared.append(box)
+    if declared and all(any(a<=x<=c and b<=y<=d for a,b,c,d in declared) for x,y in occupied):
+        candidates=declared
+    else:
+        groups=[occupied]
+        for _ in range(7):
+            best=None
+            for i,points in enumerate(groups):
+                box=bounds(points)
+                for axis in (0,1):
+                    used=sorted({xy[axis] for xy in points})
+                    for lo,hi in zip(used,used[1:]):
+                        gap=hi-lo-1
+                        if gap<1 or any(_overlap(box,m) and m[axis]<=lo and m[axis+2]>=hi for m in merges):continue
+                        score=(gap,len(points))
+                        if best is None or score>best[0]:best=(score,i,axis,lo,hi)
+            if best is None:break
+            _,i,axis,lo,hi=best
+            points=groups[i]
+            left=[xy for xy in points if xy[axis]<=lo]
+            right=[xy for xy in points if xy[axis]>=hi]
+            if len(left)<2 or len(right)<2:break
+            groups[i:i+1]=[left,right]
+        candidates=[bounds(points) for points in groups]
+    out=[]
+    for a,b,c,d in sorted(candidates,key=lambda x:(x[1],x[0])):
+        try:depth=_header_depth(ws,(a,b,c,d))
+        except ForgeError:depth=1
+        out.append((f"{get_column_letter(a)}{b}:{get_column_letter(c)}{d}",depth))
+    return out
 
 def load_project(path: Path, selections: dict[int,str | list[str]] | None = None,
                  header_depths: dict[int,int | list[int]] | None = None) -> Project:
