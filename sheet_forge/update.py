@@ -131,11 +131,15 @@ def _signature(path):
     ps=Path(os.environ["SystemRoot"])/"System32"/"WindowsPowerShell"/"v1.0"/"powershell.exe"
     env=dict(os.environ)
     env["SHEETFORGE_UPDATE_CANDIDATE"]=str(path)
+    # Do not inherit PowerShell 7 or user module search paths into Windows PS 5.1.
+    env["PSModulePath"]=str(ps.parent/"Modules")
     script=r"""$ErrorActionPreference='Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 try {
+  Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1" -ErrorAction Stop
+  Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop
   $p=$env:SHEETFORGE_UPDATE_CANDIDATE
-  $s=Get-AuthenticodeSignature -LiteralPath $p
+  $s=Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $p
   if ($s.Status -ne 'Valid' -or $null -eq $s.SignerCertificate) {
     [Console]::WriteLine("STATUS:"+$s.Status.ToString())
     exit 3
@@ -143,7 +147,7 @@ try {
   $h=[Security.Cryptography.SHA256]::Create()
   try { $pin=[BitConverter]::ToString($h.ComputeHash([byte[]]$s.SignerCertificate.RawData)).Replace('-','').ToLowerInvariant() } finally {$h.Dispose()}
   $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($p)
-  @{pin=$pin;product=$v.ProductName;version=("{0}.{1}.{2}" -f $v.ProductMajorPart,$v.ProductMinorPart,$v.ProductBuildPart)} | ConvertTo-Json -Compress
+  @{pin=$pin;product=$v.ProductName;version=("{0}.{1}.{2}" -f $v.ProductMajorPart,$v.ProductMinorPart,$v.ProductBuildPart)} | Microsoft.PowerShell.Utility\ConvertTo-Json -Compress
 } catch {
   [Console]::WriteLine("VERIFY_EXCEPTION:"+$_.Exception.GetType().Name)
   exit 4
