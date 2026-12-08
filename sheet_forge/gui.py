@@ -15,14 +15,15 @@ from sheet_forge.core import save_candidate, KINDS, ForgeError
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 from sheet_forge.studio import load_project, scan_layouts, build, Rule
-from sheet_forge.privacy import notices,build_protected,standard_rules
+from sheet_forge.privacy import notices,risks,ensure_exportable,build_protected,standard_rules
+from sheet_forge import export_preferences
 from sheet_forge.version import VERSION, TRUSTED_SIGNER_SHA256
 from sheet_forge import update, private_feed, evaluation_feed
 from sheet_forge.launcher import signal_ready
  
 KINDS_JA = {"name":"氏名","kana":"フリガナ","email":"メール","phone":"電話",
 "address":"住所","id":"ID","category":"選択肢","date":"日付","number":"数値",
-"bool":"真偽値","text":"自由記述","blank":"空欄化","remove":"除外","retain":"元値を保持（要承認）","postal":"郵便番号","time":"時刻","datetime":"日時","sum":"合計式（合成列）"}
+"bool":"真偽値","text":"自由記述","blank":"空欄化","remove":"除外","retain":"元値を保持（要承認）","postal":"郵便番号","time":"時刻","datetime":"日時","sum":"合計式（合成列）","formula":"元の数式を残す"}
 REVERSE = {v:k for k,v in KINDS_JA.items()}
 
 class StudioApp:
@@ -69,15 +70,19 @@ class StudioApp:
         style.configure("Hint.TLabel",foreground="#53606B")
         header=ttk.Frame(root,padding=(16,9)); header.pack(fill="x")
         ttk.Label(header,text="Sheet Forge",style="Heading.TLabel").pack(side="left")
+        self.update_btn=ttk.Button(header,text="↻ 更新確認",command=self.check_online)
+        self.update_btn.pack(side="right",padx=(12,0))
         ttk.Label(header,text=f"v{VERSION} / 評価版 / 端末内処理",style="Hint.TLabel").pack(side="right")
+        self.hide_reminder=export_preferences.hidden()
         self.auto_check=tk.BooleanVar(value=update.auto_enabled())
         self.online_check=tk.BooleanVar(value=update.online_enabled())
         menu=tk.Menu(root); um=tk.Menu(menu,tearoff=False)
-        um.add_command(label="最新版を確認",command=self.check_online)
         um.add_command(label="評価版の配布ページを開く",command=self.open_evaluation_page)
         um.add_command(label="更新を確認（ローカル）",command=self.check_update)
         um.add_checkbutton(label="自動で最新版を確認（GitHub CLI認証済み端末）",variable=self.online_check,command=self.change_online)
         um.add_command(label="更新フォルダーを開く",command=self.open_updates)
+        um.add_separator()
+        um.add_command(label="保存時の注意を再表示",command=self.restore_reminder)
         um.add_checkbutton(label="起動時・待機時に更新候補を自動確認",variable=self.auto_check,command=self.change_auto)
         menu.add_cascade(label="更新",menu=um); root.configure(menu=menu)
         root.after(1200,self.auto_tick)
@@ -100,7 +105,6 @@ class StudioApp:
         ttk.Label(card,text="元のExcelは変更しません。セル値は新しい架空データへ置き換えます。",wraplength=680).pack(anchor="w",pady=4)
         actions=ttk.Frame(card);actions.pack(fill="x",pady=18)
         ttk.Button(actions,text="Excelを選択",style="Primary.TButton",command=self.open).pack(side="left")
-        ttk.Button(actions,text="最新版を確認",command=self.check_online).pack(side="left",padx=10)
         ttk.Label(card,text="評価版：機密実データを使わず、同梱の架空帳票で検収してください。",style="Hint.TLabel",wraplength=660).pack(anchor="w")
         analysis=self.pages[1]
         tools=ttk.Frame(analysis,padding=(0,0,0,8));tools.pack(fill="x")
@@ -115,7 +119,8 @@ class StudioApp:
         ttk.Label(bottom,text="生成行数").pack(side="left",padx=(0,5))
         ttk.Spinbox(bottom,from_=0,to=1000,textvariable=self.rows,width=6).pack(side="left")
         ttk.Checkbutton(bottom,text="元と同じ行数",variable=self.same_rows,command=self.invalidate).pack(side="left",padx=8)
-        ttk.Button(bottom,text="次へ：ダミーExcelを生成",style="Primary.TButton",command=self.preview).pack(side="right")
+        self.generate_btn=ttk.Button(bottom,text="次へ：ダミーExcelを生成",style="Primary.TButton",command=self.preview)
+        self.generate_btn.pack(side="right")
         self.rows.trace_add("write",lambda *_:self.invalidate())
         pane=ttk.Panedwindow(analysis,orient="horizontal");pane.pack(fill="both",expand=True)
         left=ttk.Frame(pane,padding=6);pane.add(left,weight=1)
@@ -125,40 +130,27 @@ class StudioApp:
         self.sheets.pack(fill="both",expand=True,pady=5)
         self.sheets.bind("<<ListboxSelect>>",self.choose_sheet)
         ttk.Button(left,text="表の範囲を変更",command=self.edit_layout).pack(fill="x",pady=3)
-        self.layout_detail=ttk.Frame(left)
-        self.layout_toggle=ttk.Button(left,text="範囲・書式の詳細 ▸",command=self.toggle_layout)
-        self.layout_toggle.pack(fill="x",pady=3)
+        ttk.Button(left,text="表・書式の設定…",command=self.toggle_layout).pack(fill="x",pady=3)
         self.range_var=tk.StringVar()
-        ttk.Label(self.layout_detail,text="範囲（例 B3:F20）").pack(anchor="w")
-        ttk.Entry(self.layout_detail,textvariable=self.range_var).pack(fill="x")
         self.depth_var=tk.StringVar(value="1")
-        ttk.Label(self.layout_detail,text="見出し行数 (1〜5)").pack(anchor="w",pady=(4,0))
-        ttk.Spinbox(self.layout_detail,from_=1,to=5,textvariable=self.depth_var,width=6).pack(anchor="w")
-        ttk.Button(self.layout_detail,text="範囲を再解析",command=self.reselect).pack(fill="x",pady=3)
-        ttk.Label(self.layout_detail,text="この表の生成行数").pack(anchor="w")
         self.region_count=tk.StringVar()
-        ttk.Entry(self.layout_detail,textvariable=self.region_count,width=8).pack(anchor="w")
-        ttk.Button(self.layout_detail,text="行数を適用",command=self.apply_region_count).pack(fill="x",pady=3)
-        ttk.Checkbutton(self.layout_detail,text="セル位置を維持",variable=self.coordinates,command=self.invalidate).pack(anchor="w")
-        ttk.Checkbutton(self.layout_detail,text="配色を近似再現",variable=self.palette,command=self.invalidate).pack(anchor="w")
         self.keep_sheet=tk.BooleanVar()
-        ttk.Checkbutton(self.layout_detail,text="元シート名を残す",variable=self.keep_sheet,command=self.sheet_approval).pack(anchor="w")
         modes=ttk.Frame(center);modes.pack(fill="x",pady=(0,5))
         ttk.Label(modes,text="出力モード").pack(side="left",padx=(0,6))
         self.mode=tk.StringVar(value="標準")
         self.mode_select=ttk.Combobox(modes,textvariable=self.mode,state="readonly",values=("標準","機密構造保護","カスタム"),width=15)
         self.mode_select.pack(side="left")
         self.mode_select.bind("<<ComboboxSelected>>",self.change_mode)
-        ttk.Button(modes,text="各モードの説明",command=self.mode_help).pack(side="right")
+        ttk.Button(modes,text="説明",command=self.mode_help).pack(side="right")
+        self.notice_count=tk.StringVar(value="構造情報")
+        ttk.Button(modes,textvariable=self.notice_count,command=self.show_notices).pack(side="right",padx=6)
         self.mode_hint=tk.StringVar(value="名簿・受付・得点一覧：項目名と位置を残し、値を架空化")
         ttk.Label(center,textvariable=self.mode_hint,style="Hint.TLabel",wraplength=620).pack(anchor="w",pady=(0,4))
-        self.notice_count=tk.StringVar(value="構造の注意事項")
-        ttk.Button(center,textvariable=self.notice_count,command=self.show_notices).pack(anchor="w",pady=(0,5))
         heading=ttk.Frame(center);heading.pack(fill="x",pady=(0,5))
         self.default_headers=tk.BooleanVar(value=True)
         self.header_check=ttk.Checkbutton(heading,text="項目名を残す",variable=self.default_headers,command=self.change_header_defaults)
         self.header_check.pack(side="left")
-        ttk.Label(center,text="型は自動推定されます。必要な列だけ変更してください。",style="Hint.TLabel").pack(anchor="w",pady=(0,5))
+        ttk.Label(heading,text="必要な列をダブルクリックして編集",style="Hint.TLabel").pack(side="right")
         self.tabs=ttk.Notebook(center); self.tabs.pack(fill="both",expand=True)
         fields=ttk.Frame(self.tabs); source=ttk.Frame(self.tabs)
         self.tabs.add(fields,text="項目とデータ型"); self.tabs.add(source,text="元表（端末内）")
@@ -174,7 +166,7 @@ class StudioApp:
         ttk.Label(source,text="選択範囲の先頭30行。非表示行・列は除外。元データは出力しません。").pack(anchor="w")
         table_area=ttk.Frame(fields);table_area.pack(fill="both",expand=True)
         self.table=ttk.Treeview(table_area,columns=("source","label","kind","pattern","keep","link"),show="headings",height=5,selectmode="extended",displaycolumns=("source","label","kind","keep"))
-        for k,n,w in [("source","列",45),("label","項目名",180),("kind","生成する型",110),("pattern","ID形式",100),("keep","項目名",80),("link","連動グループ",100)]:
+        for k,n,w in [("source","列",45),("label","項目名",180),("kind","生成する型",110),("pattern","ID形式",100),("keep","見出し",80),("link","連動グループ",100)]:
             self.table.heading(k,text=n);self.table.column(k,width=w,minwidth=40)
         table_scroll=ttk.Scrollbar(table_area,orient="vertical",command=self.table.yview)
         tx=ttk.Scrollbar(table_area,orient="horizontal",command=self.table.xview)
@@ -182,47 +174,23 @@ class StudioApp:
         self.table.grid(row=0,column=0,sticky="nsew");table_scroll.grid(row=0,column=1,sticky="ns");tx.grid(row=1,column=0,sticky="ew")
         table_area.rowconfigure(0,weight=1);table_area.columnconfigure(0,weight=1)
         self.table.bind("<<TreeviewSelect>>",self.choose_field)
-        edit=ttk.LabelFrame(fields,text="選択した列の設定",padding=6);edit.pack(fill="x",pady=(5,0))
-        self.rule_detail=ttk.Frame(edit)
-        self.rule_toggle=ttk.Button(edit,text="詳細設定 ▸",command=self.toggle_rules)
-        self.rule_toggle.grid(row=1,column=2,sticky="e")
-        self.kind=tk.StringVar(value="自由記述"); self.pattern=tk.StringVar()
-        self.keep=tk.BooleanVar(); self.link=tk.StringVar()
-        ttk.Label(edit,text="生成型").grid(row=0,column=0,sticky="w")
-        ttk.Combobox(edit,state="readonly",textvariable=self.kind,values=list(KINDS_JA.values()),width=14).grid(row=1,column=0,sticky="ew",padx=(0,8))
-        ttk.Label(self.rule_detail,text="ID形式 D=数字 U/L=英字").grid(row=0,column=0,sticky="w")
-        ttk.Entry(self.rule_detail,textvariable=self.pattern,width=16).grid(row=0,column=1,sticky="ew")
-        ttk.Label(self.rule_detail,text="ID連動グループ").grid(row=1,column=0,sticky="w")
-        ttk.Entry(self.rule_detail,textvariable=self.link,width=14).grid(row=1,column=1,sticky="ew")
-        ttk.Checkbutton(edit,text="項目名を残す",variable=self.keep).grid(row=1,column=1,sticky="w",padx=6)
-        ttk.Button(edit,text="選択列に適用",command=self.apply).grid(row=2,column=2,sticky="e",pady=(4,0))
-        batch=ttk.Frame(self.rule_detail);batch.grid(row=8,column=0,columnspan=3,sticky="ew",pady=(5,0))
-        ttk.Button(batch,text="選択見出しを保持",command=lambda:self.batch_labels(True)).pack(side="left")
-        ttk.Button(batch,text="選択見出しを一般化",command=lambda:self.batch_labels(False)).pack(side="left",padx=5)
-        ttk.Label(batch,text="Ctrl/Shiftで複数列を選択").pack(side="left",padx=5)
+        bar=ttk.Frame(fields,padding=(0,5));bar.pack(side="bottom",fill="x")
+        ttk.Button(bar,text="選択列を編集…",command=self.toggle_rules).pack(side="right")
+        ttk.Label(bar,text="Ctrl / Shiftで複数列を選択",style="Hint.TLabel").pack(side="left")
+        self.table.bind("<Double-1>",lambda e:self.toggle_rules())
+        self.kind=tk.StringVar(value="自由記述");self.pattern=tk.StringVar()
+        self.keep=tk.BooleanVar();self.link=tk.StringVar()
         self.category_count=tk.StringVar(value="3")
-        ttk.Label(self.rule_detail,text="架空の選択肢数 (1〜32)").grid(row=3,column=0,sticky="w")
-        ttk.Spinbox(self.rule_detail,from_=1,to=32,textvariable=self.category_count,width=7).grid(row=3,column=1,sticky="w")
         self.role=tk.StringVar(value="行連動")
-        ttk.Label(self.rule_detail,text="ID連動の種類").grid(row=4,column=0,sticky="w")
-        ttk.Combobox(self.rule_detail,state="readonly",textvariable=self.role,values=["行連動","主キー","参照キー"],width=14).grid(row=4,column=1,sticky="w")
         self.parameters=tk.StringVar(value="")
         self.blank_every=tk.StringVar(value="0")
-        ttk.Label(self.rule_detail,text="空欄間隔（0=なし）").grid(row=5,column=0,sticky="w")
-        ttk.Spinbox(self.rule_detail,from_=0,to=1000,textvariable=self.blank_every,width=7).grid(row=5,column=1,sticky="w")
-        ttk.Label(self.rule_detail,text="詳細規則（任意）").grid(row=6,column=0,sticky="w")
-        ttk.Entry(self.rule_detail,textvariable=self.parameters,width=35).grid(row=6,column=1,columnspan=2,sticky="ew")
-        ttk.Label(self.rule_detail,text="数値: -10,100,2 / 日付: 2000-01-01,2000-12-31 / 合計: A,B（元列記号）",wraplength=570).grid(row=7,column=0,columnspan=3,sticky="w")
         result=self.pages[2]
         top=ttk.Frame(result,padding=(0,0,0,8));top.pack(fill="x")
         ttk.Button(top,text="← 分析に戻る",command=lambda:self.show_page(1)).pack(side="left")
         self.output_summary=tk.StringVar(value="")
         ttk.Label(top,textvariable=self.output_summary).pack(side="left",padx=12)
         footer=ttk.Frame(result,padding=(0,8));footer.pack(side="bottom",fill="x")
-        self.review=tk.BooleanVar()
-        ttk.Checkbutton(footer,text="項目名・シート名・内部ルール等の機密性を確認した",variable=self.review,command=self.refresh_save).pack(anchor="w")
-        ttk.Button(footer,text="共有前に確認する内容",command=self.sharing_help).pack(anchor="w",pady=(2,0))
-        ttk.Label(footer,text="共有前に保存したExcel全体を確認してください。プレビューは先頭10行です。",style="Hint.TLabel",wraplength=670).pack(anchor="w",pady=(2,6))
+        ttk.Label(footer,text="先頭10行のプレビューです。共有前に保存したファイル全体をご確認ください。",style="Hint.TLabel",wraplength=670).pack(anchor="w",pady=(2,6))
         buttons=ttk.Frame(footer);buttons.pack(fill="x")
         self.save_btn=ttk.Button(buttons,text="ダミーExcelを保存",style="Primary.TButton",command=self.save,state="disabled")
         self.save_btn.pack(side="right")
@@ -247,6 +215,7 @@ class StudioApp:
         for page in self.pages:page.pack_forget()
         self.pages[i].pack(fill="both",expand=True)
         self.page=i
+        self.update_btn.configure(state="normal" if i==0 and self.project is None else "disabled")
         for j,step in enumerate(self.steps):
             step.configure(style="Active.Step.TLabel" if j==i else "Step.TLabel")
 
@@ -254,27 +223,100 @@ class StudioApp:
         if self.project is None or messagebox.askyesno("最初から","現在の設定を破棄して最初から始めますか？"):
             self.reset()
 
+    def _dialog(self,title):
+        d=tk.Toplevel(self.root);d.title(title);d.transient(self.root);d.resizable(False,False);d.grab_set()
+        return d
+
     def toggle_layout(self):
-        if self.layout_detail.winfo_manager():
-            self.layout_detail.pack_forget();self.layout_toggle.configure(text="範囲・書式の詳細 ▸")
-        else:
-            self.layout_detail.pack(fill="x");self.layout_toggle.configure(text="範囲・書式の詳細 ▾")
+        if not self.active:return
+        d=self._dialog("表・書式の設定")
+        frame=ttk.Frame(d,padding=14);frame.pack(fill="both",expand=True)
+        ttk.Label(frame,text="表の範囲",font=("TkDefaultFont",11,"bold")).grid(row=0,column=0,columnspan=2,sticky="w",pady=(0,8))
+        for row,label,var in ((1,"セル範囲（例 A1:F20）",self.range_var),(2,"見出し行数（1〜5）",self.depth_var)):
+            ttk.Label(frame,text=label).grid(row=row,column=0,sticky="w",pady=3)
+            ttk.Entry(frame,textvariable=var,width=18).grid(row=row,column=1,sticky="ew")
+        ttk.Button(frame,text="範囲を再解析",command=lambda:(self.reselect(),d.destroy())).grid(row=3,column=1,sticky="e",pady=5)
+        ttk.Separator(frame).grid(row=4,column=0,columnspan=2,sticky="ew",pady=8)
+        ttk.Label(frame,text="この表の生成行数（空欄＝共通）").grid(row=5,column=0,sticky="w")
+        ttk.Entry(frame,textvariable=self.region_count,width=10).grid(row=5,column=1,sticky="w")
+        ttk.Button(frame,text="行数を適用",command=self.apply_region_count).grid(row=6,column=1,sticky="e",pady=5)
+        for row,label,var,cmd in ((7,"セル位置を維持",self.coordinates,self.invalidate),(8,"配色を近似再現",self.palette,self.invalidate),(9,"元シート名を残す",self.keep_sheet,self.sheet_approval)):
+            ttk.Checkbutton(frame,text=label,variable=var,command=cmd).grid(row=row,column=0,columnspan=2,sticky="w",pady=3)
+        ttk.Button(frame,text="閉じる",command=d.destroy).grid(row=10,column=1,sticky="e",pady=(12,0))
+        d.wait_window()
 
     def toggle_rules(self):
-        if self.rule_detail.winfo_manager():
-            self.rule_detail.grid_remove();self.rule_toggle.configure(text="詳細設定 ▸")
-        else:
-            self.rule_detail.grid(row=3,column=0,columnspan=3,sticky="ew");self.rule_toggle.configure(text="詳細設定 ▾")
+        if not self.active or not self.table.selection():return
+        if self.mode.get()=="機密構造保護":
+            messagebox.showinfo("列の設定","機密構造保護では個別規則を使いません。");return
+        self.choose_field()
+        d=self._dialog("選択列の設定")
+        wrap=ttk.Frame(d,padding=12);wrap.pack(fill="both",expand=True)
+        ttk.Label(wrap,text=f"{len(self.table.selection())}列を選択中",style="Hint.TLabel").pack(anchor="w",pady=(0,6))
+        tabs=ttk.Notebook(wrap);tabs.pack(fill="both",expand=True)
+        basic=ttk.Frame(tabs,padding=12);detail=ttk.Frame(tabs,padding=12);ids=ttk.Frame(tabs,padding=12)
+        tabs.add(basic,text="基本");tabs.add(detail,text="数値・空欄");tabs.add(ids,text="ID・連動")
+        ttk.Label(basic,text="生成する型").grid(row=0,column=0,sticky="w",pady=4)
+        ttk.Combobox(basic,state="readonly",textvariable=self.kind,values=list(KINDS_JA.values()),width=23).grid(row=0,column=1,sticky="ew")
+        ttk.Checkbutton(basic,text="項目名を残す",variable=self.keep).grid(row=1,column=0,columnspan=2,sticky="w",pady=8)
+        f=next(x for x in self.active.fields if x.column==int(self.table.selection()[0]))
+        ttk.Label(basic,text="元の数式：保持可能" if f.formula_template else "元の数式：なし、または保持対象外",style="Hint.TLabel",wraplength=400).grid(row=2,column=0,columnspan=2,sticky="w")
+        ttk.Label(basic,text="元値保持はカスタムのみ。元の数式は同じ行の数値を参照する対応式のみ。",wraplength=400).grid(row=3,column=0,columnspan=2,sticky="w",pady=6)
+        for row,label,var,lo,hi in ((0,"架空の選択肢数",self.category_count,1,32),(1,"空欄間隔（0＝なし）",self.blank_every,0,1000)):
+            ttk.Label(detail,text=label).grid(row=row,column=0,sticky="w",pady=4)
+            ttk.Spinbox(detail,from_=lo,to=hi,textvariable=var,width=8).grid(row=row,column=1,sticky="w")
+        ttk.Label(detail,text="詳細規則").grid(row=2,column=0,sticky="w",pady=4)
+        ttk.Entry(detail,textvariable=self.parameters,width=28).grid(row=2,column=1,sticky="ew")
+        ttk.Label(detail,text="数値: 最小,最大,小数桁（例 0,100,0）\n日付: 開始日,終了日\n合成合計: 元の列記号 A,B",wraplength=400).grid(row=3,column=0,columnspan=2,sticky="w",pady=8)
+        for row,label,var in ((0,"ID形式（D=数字 U/L=英字）",self.pattern),(1,"連動グループ",self.link)):
+            ttk.Label(ids,text=label).grid(row=row,column=0,sticky="w",pady=4)
+            ttk.Entry(ids,textvariable=var,width=17).grid(row=row,column=1,sticky="ew")
+        ttk.Label(ids,text="連動の種類").grid(row=2,column=0,sticky="w",pady=4)
+        ttk.Combobox(ids,state="readonly",textvariable=self.role,values=["行連動","主キー","参照キー"],width=17).grid(row=2,column=1,sticky="ew")
+        buttons=ttk.Frame(wrap);buttons.pack(fill="x",pady=(10,0))
+        ttk.Button(buttons,text="キャンセル",command=d.destroy).pack(side="right")
+        def commit():
+            if self.apply():d.destroy()
+        ttk.Button(buttons,text="適用",style="Primary.TButton",command=commit).pack(side="right",padx=8)
+        d.wait_window();self.choose_field()
+
+    def restore_reminder(self):
+        self.hide_reminder=False
+        try:export_preferences.set_hidden(False)
+        except OSError:pass
+        self.status.set("保存時の注意を再表示します。")
+
+    def export_reminder(self):
+        try:ensure_exportable(self.project)
+        except ForgeError:
+            messagebox.showerror("出力禁止","合否判定・入学選考等の帳票は出力できません。");return False
+        if self.hide_reminder:return True
+        d=self._dialog("保存前の確認")
+        frame=ttk.Frame(d,padding=18);frame.pack(fill="both",expand=True)
+        ttk.Label(frame,text="生成AIへの入力等に活用する場合は、項目名や関数自体に機密情報が含まれていないか、確認してください。",wraplength=450).pack(anchor="w",pady=(0,8))
+        ttk.Label(frame,text="通常の採点式・一般的な名簿の構造は、共有可否を各自で判断してください。組織の規則に従い、ファイル全体を確認してください。",wraplength=450,style="Hint.TLabel").pack(anchor="w",pady=(0,12))
+        skip=tk.BooleanVar(value=False);ok=[]
+        ttk.Checkbutton(frame,text="このメッセージを今後は表示しない",variable=skip).pack(anchor="w",pady=6)
+        buttons=ttk.Frame(frame);buttons.pack(fill="x",pady=(8,0))
+        def confirm():
+            if skip.get():
+                self.hide_reminder=True
+                try:export_preferences.set_hidden(True)
+                except OSError:pass
+            ok.append(True);d.destroy()
+        ttk.Button(buttons,text="キャンセル",command=d.destroy).pack(side="right")
+        ttk.Button(buttons,text="保存へ進む",style="Primary.TButton",command=confirm).pack(side="right",padx=8)
+        d.wait_window();return bool(ok)
 
     def mode_help(self):
-        messagebox.showinfo("出力モード","標準：受付名簿・アンケート・得点一覧。項目名と位置を標準で維持し、値は架空化。元値保持は不可。\n\n機密構造保護：内部資料向け。項目名・ID形式・元件数・位置・結合・書式・関連規則を一般化。各表10行、基本的な型だけ維持。\n\nカスタム：列単位の詳細規則と、明示承認した元値保持。\n\nどのモードも機密性を保証しません。構造自体が秘密なら共有しないでください。")
+        messagebox.showinfo("出力モード","標準：受付名簿・アンケート・得点一覧。項目名と位置を標準で維持し、値は架空化。元値保持は不可。\n\n機密構造保護：内部資料向け。項目名・ID形式・元件数・位置・結合・書式・関連規則を一般化。各表10行、基本的な型だけ維持。\n\nカスタム：列単位の詳細規則と、明示承認した元値保持。標準・カスタムで対応する元数式を個別保持できます。合否判定等は全モードで出力禁止。\n\nどのモードも機密性を保証しません。構造自体が秘密なら共有しないでください。")
 
     def sharing_help(self):
         messagebox.showinfo("共有前の確認","受付名簿：氏名・連絡先の値が架空化されていても、項目名に個人名や内部名称がないか確認。\n\n採点表・判定表：配点、合否条件、評価基準、計算式や行数から秘密が推測できないか確認。\n\n企業資料：原価率・取引条件・独自計算・プロジェクト名・表間の関係も機密になり得ます。\n\nAI等への共有は組織の規則に従い、保存後のファイル全体を確認してください。")
 
     def show_notices(self):
         items=notices(self.project) if self.project else []
-        messagebox.showinfo("構造の注意事項",("\n\n".join(items) if items else "定型検査で注意項目は検出されませんでした。")+"\n\n検査は機密性を判定するものではありません。項目名・件数・構造も必ず確認してください。")
+        messagebox.showinfo("構造情報",("\n\n".join(items) if items else "特記する構造情報はありません。")+"\n\n定型検査は機密性の保証ではありません。通常の採点・評定式は利用者が判断してください。")
 
     def change_mode(self,event=None):
         mode=self.mode.get()
@@ -470,8 +512,6 @@ class StudioApp:
 
     def invalidate(self):
         self.candidate=None; self.report=None
-        if hasattr(self,"review"):
-            self.review.set(False)
         if hasattr(self,"save_btn"):
             self.save_btn.configure(state="disabled")
         if hasattr(self,"schema_btn"):self.schema_btn.configure(state="disabled")
@@ -481,7 +521,7 @@ class StudioApp:
         if getattr(self,"page",0)==2 and self.project is not None:self.show_page(1)
 
     def refresh_save(self):
-        state="normal" if self.candidate is not None and self.review.get() else "disabled"
+        state="normal" if self.candidate is not None and self.project is not None and "decision_block" not in self.project.notices else "disabled"
         self.save_btn.configure(state=state);self.schema_btn.configure(state=state)
 
     def reset(self):
@@ -492,7 +532,8 @@ class StudioApp:
         self.range_var.set(""); self.keep_sheet.set(False)
         self.schema_btn.configure(state="disabled")
         self.default_headers.set(True);self.mode.set("標準");self.change_mode()
-        self.notice_count.set("構造の注意事項")
+        self.notice_count.set("構造情報")
+        self.generate_btn.configure(state="normal")
         self.show_page(0);self.status.set("Excelを選択してください。")
 
     def open(self):
@@ -517,7 +558,7 @@ class StudioApp:
                 if candidate is None: return
             self.path=Path(p); self.project=candidate
             self.populate()
-            self.status.set("項目名と推定型を確認してください。データの値は架空化します。")
+            self.status.set("合否判定等の語を検出したため出力禁止です。" if "decision_block" in self.project.notices else "項目名と推定型を確認してください。データの値は架空化します。")
         finally:self.input_busy=previous
 
     def edit_layout(self):
@@ -582,7 +623,10 @@ class StudioApp:
             for f in r.fields:
                 self.rules.setdefault((r.key,f.column),Rule(f.kind,f.pattern,approved_label=self.default_headers.get()))
         self.summary.set(f"{len({r.sheet for r in self.project.regions})}シート / {len(self.project.regions)}表 / {sum(len(r.fields) for r in self.project.regions)}項目")
-        self.notice_count.set(f"構造の注意事項（{len(notices(self.project))}種類）")
+        n=len(risks(self.project))
+        blocked="decision_block" in self.project.notices
+        self.notice_count.set("出力禁止" if blocked else f"要確認 {n}件" if n else "構造情報")
+        self.generate_btn.configure(state="disabled" if blocked else "normal")
         self.sheets.selection_set(0); self.choose_sheet();self.show_page(1)
 
     def render_source(self):
@@ -627,7 +671,7 @@ class StudioApp:
         if not self.active or not self.table.selection(): return
         selected=[int(i) for i in self.table.selection()]
         col=selected[0]; k=REVERSE[self.kind.get()]
-        if len(selected)>1 and (k in {"retain","sum"} or (k=="id" and self.link.get().strip())):
+        if len(selected)>1 and (k in {"retain","sum","formula"} or (k=="id" and self.link.get().strip())):
             messagebox.showinfo("一括設定","元値保持、合計式、連動IDは1列ずつ設定してください。見出しの一括保持は専用ボタンを使用してください。");return
         try:
             count=int(self.category_count.get()) if k=="category" else 0
@@ -636,6 +680,13 @@ class StudioApp:
             if not 0<=blank<=1000:raise ValueError()
         except ValueError:
             messagebox.showerror("規則","選択肢数は1〜32、空欄間隔は0〜1000です。");return
+        approved_formula=False
+        if k=="formula":
+            f=next(x for x in self.active.fields if x.column==col)
+            if f.formula_template is None:
+                messagebox.showerror("数式","同じ行を参照する統一された対応数式がありません。");return False
+            if not messagebox.askyesno("数式の保持","この列の計算式を架空数値に対して再利用します。式に機密情報が含まれていないことを確認しましたか？"):return False
+            approved_formula=True;blank=0
         retain=False
         if k=="retain" and self.mode.get()!="カスタム":
             messagebox.showinfo("元値保持","元値を残すにはカスタムモードを選択してください。標準・機密構造保護では元値を残しません。");return
@@ -647,12 +698,13 @@ class StudioApp:
                 return
             retain=True;blank=0
             self.same_rows.set(True)
-        rule=Rule(k,self.pattern.get().strip() if k=="id" else "",self.keep.get(),self.link.get().strip() if k=="id" else "",count,{"行連動":"row","主キー":"primary","参照キー":"foreign"}[self.role.get()] if k=="id" else "row",blank,retain,self.parameters.get().strip() if k in {"number","date","datetime","sum"} else "")
+        rule=Rule(k,self.pattern.get().strip() if k=="id" else "",self.keep.get(),self.link.get().strip() if k=="id" else "",count,{"行連動":"row","主キー":"primary","参照キー":"foreign"}[self.role.get()] if k=="id" else "row",blank,retain,self.parameters.get().strip() if k in {"number","date","datetime","sum"} else "",approved_formula)
         for i in selected:self.rules[(self.active.key,i)]=rule
         self.invalidate(); self.choose_sheet()
         if self.table.exists(str(col)):
             self.table.selection_set([str(i) for i in selected]); self.table.see(str(col)); self.choose_field()
         self.status.set(f"{len(selected)}列に規則を適用しました。")
+        return True
 
     def batch_labels(self,keep):
         if not self.active or not self.table.selection():return
@@ -703,10 +755,8 @@ class StudioApp:
         if not self.project: return
         self.invalidate()
         mode=self.mode.get()
-        n=0 if mode=="機密構造保護" else sum(bool(f.label) and self.rules.get((r.key,f.column),Rule(f.kind,f.pattern)).approved_label and self.rules.get((r.key,f.column),Rule(f.kind,f.pattern)).kind!="remove" for r in self.project.regions for f in r.fields)
-        if n and not messagebox.askyesno("項目名の確認",f"{n}項目の元の項目名を残します。個人名・未公開製品名・内部プロジェクト名・評価基準など、秘密にすべき項目名が含まれていないことを確認しましたか？\n元のセル値は、カスタムで個別に保持承認した列を除き架空化します。元の数式はコピーしません。"):
-            self.status.set("項目名を確認するか、残さない設定に変更してください。");return
         try:
+            ensure_exportable(self.project)
             if mode=="機密構造保護":raw,report=build_protected(self.project)
             else:
                 if mode=="標準":standard_rules(self.project,self.rules)
@@ -716,10 +766,13 @@ class StudioApp:
             self.output_choice.configure(values=[f"{title} / 表 {r['region']}" for title,r in self.output_regions])
             self.output_choice.current(0);self.render_output()
             self.output_summary.set(f"{mode} / {report['sheets']}シート・{report['regions']}表・合計{sum(report['generated_rows'])}行")
-            self.show_page(2)
+            self.show_page(2);self.refresh_save()
             self.status.set("架空データを生成しました。出力内容を確認し、ダミーExcelを保存してください。")
         except ForgeError as exc:
             messages={
+                "Admissions decision workbook blocked":"合否判定・入学選考等を示す語を検出しました。全モードで出力できません。",
+                "Formula retention requires approved uniform numeric formula":"数式を保持する列には対応式と明示承認が必要です。",
+                "Formula requires same-row generated numeric operands":"保持する式の参照先を同じ表の数値生成列にしてください。別行・別表・数式列参照には対応しません。",
                 "Source retention requires custom mode":"元値保持の設定が残っています。カスタムモードにするか、生成規則を架空化に戻してください。",
                 "Generated regions overlap or exceed bounds; reduce rows or stack regions":"生成する表が重なっています。表ごとの行数を減らすか、セル位置維持を解除してください。",
                 "Source text collision; candidate blocked":"元の文字列と一致する生成結果が見つかったため停止しました。保持範囲と生成規則を見直してください。",
@@ -738,7 +791,7 @@ class StudioApp:
             messagebox.showerror("生成停止","規則、範囲、元情報との一致、生成行数を確認してください。")
 
     def save(self):
-        if self.candidate is None or not self.review.get(): return
+        if self.candidate is None or not self.export_reminder():return
         dest=filedialog.asksaveasfilename(defaultextension=".xlsx",initialfile="synthetic-candidate.xlsx",filetypes=[("Excel workbook","*.xlsx")])
         if not dest: return
         try:
@@ -747,8 +800,7 @@ class StudioApp:
         except Exception: messagebox.showerror("保存停止","既存ファイルには上書きしません。別名で保存してください。")
 
     def save_schema(self):
-        if self.candidate is None or self.report is None or not self.review.get():return
-        if not messagebox.askyesno("構造情報","JSONにも項目名・型・列位置・生成規則などの情報が含まれます。内部名称や独自の判定条件などが含まれないか、共有前に内容を確認してください。"): return
+        if self.candidate is None or self.report is None or not self.export_reminder():return
         dest=filedialog.asksaveasfilename(defaultextension=".json",initialfile="schema-candidate.json",filetypes=[("JSON","*.json")])
         if not dest: return
         try:

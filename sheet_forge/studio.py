@@ -19,6 +19,7 @@ from openpyxl.utils.cell import range_boundaries
 from .audit import TextAudit
 from .generators import EXTRA_KINDS, parameters, varied
 from .styles import SafeStyle, capture, apply, height
+from .formula import template,translate
 from .core import (ForgeError, MAX_ARCHIVE, MAX_ROWS, MAX_COLS, MAX_CELLS,
                    MAX_SHEETS, SAFE_FORMATS, KINDS, _kind, _value)
 
@@ -102,6 +103,7 @@ def output_format(kind,fmt,params,numeric_id):
     if kind=="time":return "hh:mm"
     if kind in {"retain","blank"}:return fmt
     if kind in {"sum","bool"}:return "General"
+    if kind=="formula":return fmt if fmt in NUMBER_FORMATS else "General"
     return "@"
 
 @dataclass(frozen=True)
@@ -124,6 +126,7 @@ class Field:
     retention_safe: bool = False
     header_style: SafeStyle = field(default_factory=SafeStyle)
     data_style: SafeStyle = field(default_factory=SafeStyle)
+    formula_template: tuple | None = field(default=None,repr=False)
 
 @dataclass(frozen=True)
 class Region:
@@ -174,6 +177,7 @@ class Rule:
     blank_every: int = 0
     approved_retention: bool = False
     parameters: str = ""
+    approved_formula: bool = False
 
 def _retainable(cell):
     v=cell.value
@@ -276,10 +280,19 @@ def _propose_regions(ws):
         out.append((f"{get_column_letter(a)}{b}:{get_column_letter(c)}{d}",depth))
     return out
 
+def _decision_marker(value):
+    if not isinstance(value,str):return False
+    n=re.sub(r"\s+","",_normal(value))
+    return any(x in n for x in ("合否判定","合否基準","合否結果","入学選考","入試判定","入試合否"))
+
 def _sensitive_heading(label):
-    # Fixed caution markers only; not a personal-name or secrecy classifier.
     n=_normal(label)
-    return any(x in n for x in ("社外秘","部外秘","機密","極秘","非公開","内部限定","confidential","restricted","secret","合否判定","評価基準","原価率","利益率","パスワード","password","api key","アクセストークン")) or bool(re.search(r"[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:0[0-9]{1,4}[- ]?)[0-9]{2,4}[- ][0-9]{4}",n))
+    return any(x in n for x in ("社外秘","部外秘","極秘","内部限定","confidential","restricted","パスワード","password","api key","アクセストークン")) or bool(re.search(r"[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:0[0-9]{1,4}[- ]?)[0-9]{2,4}[- ][0-9]{4}",n))
+
+def _heading_notices(value, notices):
+    if _decision_marker(value):notices.add("decision_block")
+    if _sensitive_heading(value):notices.add("labels")
+    if any(x in _normal(value) for x in ("原価率","利益率","独自判定条件","未公開製品")):notices.add("business_rules")
 
 def load_project(path: Path, selections: dict[int,str | list[str]] | None = None,
                  header_depths: dict[int,int | list[int]] | None = None) -> Project:
@@ -305,6 +318,7 @@ def load_project(path: Path, selections: dict[int,str | list[str]] | None = None
             if any(n.startswith(("xl/pivot","xl/connections","xl/queryTables","xl/drawings/","xl/media/","xl/embeddings/","customXml/")) for n in names):
                 notices.add("embedded")
         if wb.defined_names: notices.add("defined_names")
+        if any(_decision_marker(n) or _decision_marker(getattr(d,"attr_text",None)) for n,d in wb.defined_names.items()):notices.add("decision_block")
         header_depths=header_depths or {}
         if len(wb.worksheets)>MAX_SHEETS:
             raise ForgeError("Sheet limit")
@@ -323,7 +337,7 @@ def load_project(path: Path, selections: dict[int,str | list[str]] | None = None
             if ws.sheet_state!="visible" or any(d.hidden for d in ws.row_dimensions.values()) or any(d.hidden for d in ws.column_dimensions.values()):notices.add("hidden")
             if ws.data_validations.dataValidation:notices.add("choices")
             if len(ws.conditional_formatting):notices.add("conditional")
-            if _sensitive_heading(ws.title):notices.add("labels")
+            _heading_notices(ws.title,notices)
             active = ws.sheet_state == "visible" and (selections is None or idx in selections)
             boxes=[]
             if active:
@@ -388,11 +402,11 @@ def load_project(path: Path, selections: dict[int,str | list[str]] | None = None
                     vals = [ws.cell(j,c) for j in range(leaf+1,b+1)
                             if not (ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden)]
                     label = h.value if isinstance(h.value,str) and h.data_type!="f" else ""
-                    if _sensitive_heading(label):notices.add("labels")
+                    _heading_notices(label,notices)
                     kind = _classify(label, vals)
                     data = [x.value for x in vals if x.value is not None and x.data_type!="f"]
                     pattern = infer_pattern(data) if kind=="id" else ""
-                    fmt = next((_safe_format(x.number_format) for x in vals if x.value is not None and x.data_type!="f"),"General")
+                    fmt = next((_safe_format(x.number_format) for x in vals if x.value is not None),"General")
                     numeric_id=kind=="id" and bool(data) and all(type(v) in (int,float) and 0<=v<10**12 and int(v)==v for v in data)
                     if numeric_id:
                         digits=len(fmt) if re.fullmatch(r"0{2,12}",fmt) else max(len(str(int(v))) for v in data)
@@ -424,7 +438,7 @@ def load_project(path: Path, selections: dict[int,str | list[str]] | None = None
                     fields.append(Field(c,kind,fmt,pattern,width,label,bool(h.font.bold),align(h),border,
                                         bool(sample.font.bold) if sample else False,align(sample),count,numeric_id,bool(list_count),
                                         tuple(x.value for x in vals) if all(_retainable(x) for x in vals) else (),
-                                        all(_retainable(x) for x in vals),capture(h,True),capture(sample)))
+                                        all(_retainable(x) for x in vals),capture(h,True),capture(sample),template(vals,set(range(l,r+1))-hidden,c)))
                     if label:
                         approved_header_positions.add((h.row,h.column))
                         headings.update(_tokens(label))
@@ -442,6 +456,7 @@ def load_project(path: Path, selections: dict[int,str | list[str]] | None = None
             # Inspect all cells, including omitted and hidden ones, for collision checks.
             for row in ws.iter_rows():
                 for c in row:
+                    if _decision_marker(c.value) or (c.comment and _decision_marker(c.comment.text)):notices.add("decision_block")
                     if (c.row,c.column) not in approved_header_positions:
                         sensitive.update(_tokens(c.value))
                         if type(c.value) in (int,float) and 0<=c.value<10**12 and int(c.value)==c.value:
@@ -475,6 +490,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
           approved_sheets: set[int] | None = None, *, preserve_coordinates: bool = False,
           region_rows: dict[int,int] | None = None, preserve_palette: bool = False) -> tuple[bytes,dict]:
     """Fresh workbook, explicit approvals only. No source data values copied."""
+    if "decision_block" in project.notices:raise ForgeError("Admissions decision workbook blocked")
     if rows is not None and (type(rows) is not int or not 0<=rows<=1000):
         raise ForgeError("Synthetic row limit")
     region_rows=region_rows or {}
@@ -504,7 +520,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
         dimensions[r.sheet]=(max(old[0],right),max(old[1],last))
     if sum(c*n for c,n in dimensions.values())>MAX_CELLS:
         raise ForgeError("Output cell limit")
-    allowed = KINDS|EXTRA_KINDS|{"blank","remove","retain"}
+    allowed = KINDS|EXTRA_KINDS|{"blank","remove","retain","formula"}
     parsed_rules={}
     groups={}
     for r in project.regions:
@@ -520,6 +536,8 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
             if rule.kind=="retain" and (not rule.approved_retention or not f.retention_safe or counts[r.key]!=r.visible_rows or len(f.retained_values)!=counts[r.key] or rule.blank_every or rule.link):
                 raise ForgeError("Retention requires explicit approval, safe literal values and matching original row count")
             if rule.approved_retention and rule.kind!="retain":raise ForgeError("Unexpected retention approval")
+            if rule.kind=="formula" and (not rule.approved_formula or f.formula_template is None or rule.link or rule.blank_every):raise ForgeError("Formula retention requires approved uniform numeric formula")
+            if rule.approved_formula and rule.kind!="formula":raise ForgeError("Unexpected formula approval")
             if rule.link_role not in {"row","primary","foreign"} or (rule.link_role!="row" and (rule.kind!="id" or not rule.link)) or type(rule.blank_every) is not int or not 0<=rule.blank_every<=1000 or (rule.link and rule.blank_every):
                 raise ForgeError("Invalid relationship or missingness rule")
             if rule.link:
@@ -650,6 +668,15 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                     elif rule.kind=="retain":
                         v=f.retained_values[n-1]
                         retained_cells[(title,header_row+n,outcol)]=v
+                    elif rule.kind=="formula":
+                        row=header_row+n
+                        source_row,expr=f.formula_template
+                        numeric={x.column for x in r.fields if rules.get((r.key,x.column),Rule(x.kind,x.pattern)).kind=="number"}
+                        try:value=translate(expr,source_row,row,mapping,lambda c:c in numeric and c!=f.column)
+                        except (ValueError,TypeError,OverflowError):raise ForgeError("Formula requires same-row generated numeric operands") from None
+                        cell=ws.cell(row,outcol,value);cell.number_format=fmt;apply(cell,f.data_style,preserve_palette)
+                        expected_formulas[(title,row,outcol)]=value
+                        continue
                     elif rule.kind=="sum":
                         row=header_row+n
                         value="=SUM("+",".join(get_column_letter(mapping[col])+str(row) for col in params)+")"
@@ -740,4 +767,4 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                 "retained_columns":retained_columns,"retained_cells":len(retained_cells),"generated_formulas":len(expected_formulas),
                 "checks":["fresh_workbook","zip_allowlist","relationship_and_content_type_audit","reopened","normalized_exact_and_bounded_substring_collision"],
                 "limitations":["not anonymous by guarantee","numeric non-ID values, arbitrary fragments and indirect identifiers not comprehensively audited",
-                               "user review mandatory; explicitly retained cells contain original values","synthetic fixtures only"]}
+                               "user review mandatory; explicitly retained cells or formulas contain original information","synthetic fixtures only"]}

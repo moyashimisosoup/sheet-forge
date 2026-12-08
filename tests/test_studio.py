@@ -356,3 +356,26 @@ class StudioTests(unittest.TestCase):
         self.assertNotIn("notices",json.dumps(report))
         w.close()
         with self.assertRaises(ForgeError):standard_rules(project,{(1,4):Rule("retain",approved_retention=True)})
+
+    def test_ordinary_grade_formulas_and_admissions_gate(self):
+        from sheet_forge.privacy import risks,build_protected
+        p=self.p.parent/"grade.xlsx"
+        w=Workbook();s=w.active;s.title="成績評価基準"
+        s.append(["得点","課題","評定算出"]);s.append([40,60,"=ROUND(AVERAGE(A2:B2)*0.9,0)"]);s.append([50,70,"=ROUND(AVERAGE(A3:B3)*0.9,0)"])
+        w.save(p);w.close()
+        project=load_project(p);self.assertEqual(risks(project),[])
+        self.assertTrue(project.regions[0].fields[2].formula_template)
+        raw,_=build(project,3,{(1,1):Rule("number"),(1,2):Rule("number"),(1,3):Rule("formula",approved_formula=True)})
+        w=load_workbook(io.BytesIO(raw));s=w.active
+        self.assertEqual(s["C4"].value,"=ROUND(AVERAGE(A4:B4)*0.9,0)")
+        w.close()
+        with self.assertRaises(ForgeError):build(project,3,{(1,3):Rule("formula")})
+        w=load_workbook(p);w.create_sheet("合否判定").sheet_state="hidden";w.save(p);w.close()
+        project=load_project(p);self.assertIn("decision_block",project.notices)
+        with self.assertRaises(ForgeError):build(project,3)
+        with self.assertRaises(ForgeError):build_protected(project)
+    def test_formula_reject_external_and_nonuniform(self):
+        from sheet_forge.formula import validate,translate
+        for value in ('=WEBSERVICE("https://example.invalid")','=A2+Sheet2!B2','=INDIRECT(A2)','=A3+B2','=A2+C2','=A2+"secret"','=SUM(A2:C2)','=A2^100'):
+            with self.assertRaises(ValueError):validate(value,2,lambda c:c in {1,2})
+        self.assertEqual(translate("=IF(A2>=60,ROUND(A2*0.9,0),B2)",2,7,{1:3,2:4},lambda c:c in {1,2}),"=IF(C7>=60,ROUND(C7*0.9,0),D7)")

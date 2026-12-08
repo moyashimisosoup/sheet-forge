@@ -30,11 +30,8 @@ def run():
                 app.preview()
             if app.candidate is None or app.report["status"]!="review_required":
                 raise RuntimeError("Preview failed")
-            if str(app.save_btn.cget("state"))!="disabled":
-                raise RuntimeError("Missing review gate")
-            app.review.set(True);app.refresh_save()
             if str(app.save_btn.cget("state"))!="normal":
-                raise RuntimeError("Review gate failed")
+                raise RuntimeError("Save button unavailable after verified preview")
             save_candidate(app.candidate,dest)
             result=load_workbook(dest)
             try:
@@ -90,8 +87,12 @@ def run():
             assert app.candidate and app.report["generated_rows"]==[10]
             assert app.report["output_schema"]["sheets"][0]["fields"][0]["label"]=="Field_001"
             app.mode.set("標準");app.change_mode()
-            with patch("sheet_forge.gui.messagebox.askyesno",return_value=False):app.preview()
-            assert app.candidate is None and app.page==1
+            app.preview()
+            assert app.candidate and app.page==2
+            with patch.object(app,"export_reminder",return_value=False),patch("sheet_forge.gui.filedialog.asksaveasfilename") as save_dialog:
+                app.save();save_dialog.assert_not_called()
+            app.hide_reminder=True
+            assert app.export_reminder()
             app.reset()
             from sheet_forge.evaluation_feed import Evaluation
             with patch("sheet_forge.gui.messagebox.askyesno",return_value=True),patch("sheet_forge.gui.webbrowser.open",return_value=True) as browser,patch("sheet_forge.gui.messagebox.showinfo"):
@@ -99,6 +100,14 @@ def run():
                 assert browser.call_count==1
                 app.open_project(p);app.open_evaluation_page()
                 assert browser.call_count==1
+            app.reset()
+            p2=Path(d)/"decision.xlsx";w=Workbook();w.active.append(["合否判定"]);w.active.append(["Synthetic"]);w.save(p2);w.close()
+            app.open_project(p2);assert str(app.generate_btn.cget("state"))=="disabled"
+            app.mode.set("機密構造保護");app.change_mode()
+            with patch("sheet_forge.gui.messagebox.showerror") as err:app.preview();assert err.called
+            assert app.candidate is None
+            app.hide_reminder=True
+            with patch("sheet_forge.gui.messagebox.showerror"):assert not app.export_reminder()
             app.reset()
         finally:
             root.destroy()

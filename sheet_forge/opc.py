@@ -1,6 +1,8 @@
 """Bounded OOXML relationship and content-type audit. No source values logged."""
 import posixpath
 import re
+from .formula import validate,REF
+from openpyxl.utils.cell import get_column_letter
 from defusedxml.ElementTree import fromstring
 
 S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -68,21 +70,16 @@ def _check_formulas(sheet):
         if f is None:continue
         checked+=1
         row=re.fullmatch(r"[A-Z]{1,3}([1-9][0-9]{0,4})",addr)
-        value=f.text or ""
-        m=re.fullmatch(r"SUM\(([A-Z]{1,3}[1-9][0-9]{0,4}(?:,[A-Z]{1,3}[1-9][0-9]{0,4}){0,7})\)",value)
         cache=c.find(S+"v")
-        if not row or not m or f.attrib or len(c.findall(S+"f"))!=1 or c.get("t","n")!="n" or (cache is not None and cache.text not in (None,"")):
+        if not row or f.attrib or len(c.findall(S+"f"))!=1 or c.get("t","n")!="n" or (cache is not None and cache.text not in (None,"")):
             raise ValueError("Unexpected formula")
-        args=m.group(1).split(",")
-        if len(set(args))!=len(args):raise ValueError("Duplicate formula operand")
-        for ref in args:
+        def allowed(col):
+            ref=get_column_letter(col)+row[1]
             target=cells.get(ref)
-            match=re.fullmatch(r"[A-Z]{1,3}([1-9][0-9]{0,4})",ref)
-            if ref==addr or match.group(1)!=row.group(1) or target is None or target.find(S+"f") is not None or target.get("t","n")!="n":
-                raise ValueError("Unsafe formula operand")
+            if ref==addr or target is None or target.find(S+"f") is not None or target.get("t","n")!="n":return False
             v=target.find(S+"v")
-            if v is not None and v.text and not re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?",v.text):
-                raise ValueError("Non-numeric formula operand")
+            return v is None or not v.text or bool(re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?",v.text))
+        validate("="+(f.text or ""),int(row[1]),allowed)
     if checked!=sum(1 for _ in sheet.iter(S+"f")):raise ValueError("Unexpected formula position")
 
 def check_package(z,names,output=False):

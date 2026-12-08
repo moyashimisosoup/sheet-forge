@@ -126,6 +126,6 @@ class PackageAuditTests(unittest.TestCase):
         w=Workbook();s=w.active;s.append([1,2,"=SUM(A1,B1)"])
         buf=io.BytesIO();w.save(buf);w.close()
         raw=buf.getvalue();_check_zip(raw,output=True)
-        for formula in (b"SUM(A2,B1)",b"SUM(A1,C1)",b"SUM(A1,A1)",b"WEBSERVICE(&quot;https://example.invalid&quot;)",b"SUM(A1:B1)"):
+        for formula in (b"SUM(A2,B1)",b"SUM(A1,C1)",b"SUM(C1,B1)",b"WEBSERVICE(&quot;https://example.invalid&quot;)",b"SUM(A1:C1)"):
             bad=self.rewrite(raw,"xl/worksheets/sheet1.xml",lambda b:b.replace(b"SUM(A1,B1)",formula))
             with self.assertRaises(ForgeError):_check_zip(bad,output=True)
