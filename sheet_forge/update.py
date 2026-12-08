@@ -17,14 +17,14 @@ from .version import VERSION, TRUSTED_SIGNER_SHA256
 KEY = r"Software\Sheet Forge\Installer"
 PREF_KEY = r"Software\Sheet Forge\Preferences"
 MUTEX = r"Local\SheetForge.App"
-NAME = re.compile(r"SheetForge-Setup-(\d{1,4}\.\d{1,4}\.\d{1,4})\.exe\Z",re.ASCII)
+NAME = re.compile(r"SheetForge-Setup-((?:0|[1-9][0-9]?)\.(?:0|[1-9][0-9]?)\.(?:0|[1-9][0-9]?))\.exe\Z",re.ASCII)
 LIMIT = 160 * 1024 * 1024
 
 class UpdateError(ValueError):
     pass
 
 def version_tuple(s):
-    if not isinstance(s,str) or not re.fullmatch(r"(?:0|[1-9]\d{0,3})(?:\.(?:0|[1-9]\d{0,3})){2}",s,re.ASCII):
+    if not isinstance(s,str) or not re.fullmatch(r"(?:0|[1-9][0-9]?)(?:\.(?:0|[1-9][0-9]?)){2}",s,re.ASCII):
         raise UpdateError("Invalid version")
     return tuple(map(int,s.split(".")))
 
@@ -147,7 +147,7 @@ try {
   $h=[Security.Cryptography.SHA256]::Create()
   try { $pin=[BitConverter]::ToString($h.ComputeHash([byte[]]$s.SignerCertificate.RawData)).Replace('-','').ToLowerInvariant() } finally {$h.Dispose()}
   $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($p)
-  @{pin=$pin;product=$v.ProductName;version=("{0}.{1}.{2}" -f $v.ProductMajorPart,$v.ProductMinorPart,$v.ProductBuildPart)} | Microsoft.PowerShell.Utility\ConvertTo-Json -Compress
+  @{pin=$pin;timestamped=($null -ne $s.TimeStamperCertificate);product=$v.ProductName;version=("{0}.{1}.{2}" -f $v.ProductMajorPart,$v.ProductMinorPart,$v.ProductBuildPart)} | Microsoft.PowerShell.Utility\ConvertTo-Json -Compress
 } catch {
   [Console]::WriteLine("VERIFY_EXCEPTION:"+$_.Exception.GetType().Name)
   exit 4
@@ -164,7 +164,7 @@ try {
         raise UpdateError(f"Signature verification failed ({result.returncode}) {safe}".strip())
     return json.loads(result.stdout)
 
-def _validate(path, pin, current, verifier):
+def _validate(path, pin, current, verifier, *, require_timestamp=True):
     if not re.fullmatch(r"[a-f0-9]{64}",pin or ""):
         raise UpdateError("Trusted signer not configured")
     m=NAME.fullmatch(path.name)
@@ -173,6 +173,8 @@ def _validate(path, pin, current, verifier):
     data=verifier(path)
     if data.get("pin")!=pin:
         raise UpdateError("Signer pin mismatch")
+    if require_timestamp and data.get("timestamped") is not True:
+        raise UpdateError("Trusted timestamp required")
     # Inno Setup pads version-resource strings with ASCII spaces.
     # Accept only that padding; reject any different product name.
     product=data.get("product")
@@ -182,7 +184,11 @@ def _validate(path, pin, current, verifier):
         raise UpdateError("Product version mismatch")
 
 def stage(path: Path):
-    """Copy selected local candidate to app-owned staging; fail closed."""
+    """Production path: timestamped, pinned Authenticode only."""
+    return _stage(path,_signature,require_timestamp=True)
+
+def _stage(path: Path, verifier, *, require_timestamp):
+    """Internal staging primitive. The CI-only harness tests a timestamp-free ephemeral signature."""
     if not installed(): raise UpdateError("Install first")
     if not re.fullmatch(r"[a-f0-9]{64}",TRUSTED_SIGNER_SHA256 or ""):
         raise UpdateError("Signed update trust not configured")
@@ -202,7 +208,7 @@ def stage(path: Path):
                 if size>LIMIT: raise UpdateError("Update size limit")
                 out.write(chunk)
         if not size: raise UpdateError("Empty update")
-        _validate(dest,TRUSTED_SIGNER_SHA256,high_water(),_signature)
+        _validate(dest,TRUSTED_SIGNER_SHA256,high_water(),verifier,require_timestamp=require_timestamp)
         return dest
     except Exception:
         dest.unlink(missing_ok=True)

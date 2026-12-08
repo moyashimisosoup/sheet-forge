@@ -7,3 +7,6 @@ v0.1.0のSetup lifecycle CI 47946288931 全ジョブ成功。今回: stable laun
 署名済みPrivate draft用のworkflow_dispatchを追加。main + sheet-forge-signing environment、pin一致・PFX adapter・timestamp必須、app/launcher/Setup/uninstaller署名、checksum、Private draft限定。実際のApp Factory署名providerがPFX非対応ならadapterを交換。保護environment/証明書/pin/秘密値は未設定、実行していない。CIの一時自己署名鍵は製品に混入させない。
 
 2026-12-08 09:23 JST: CI 47952976004 confirmed authentic test signer pin and numeric 0.1.2 match; Inno Setup pads ProductName with ASCII spaces. Normalize only trailing ASCII space before exact product match; reject leading/other whitespace and other names. Actual signed production release remains disabled.
+
+## 最終配布ゲート（v0.1.4後）
+App Factory main 2482399d6a0a524c89750f67cf34f7531ff8ffeb の評価キット・adapter契約・受入条件を照合。既存のApp ID/Setup契約、Private gh CLI経路と旧版復帰を維持する。共通ソースは未転載（権利と実アプリ移行は別承認）。実用署名にはWindows Authenticode Valid、固定証明書SHA256、製品/数値版、タイムスタンプ証明書の存在を要求する。後者は完全なtimestamp policyではない。CI専用の一時鍵は製品のstage/launchでは拒否し、CIだけ内部関数で真正性/破損拒否を別検査。版成分は0〜99に制限してinstaller rankと一致。署名workflowは明示dispatch、本人確認済み正確なmain SHA・非機密検収参照、Private確認、同じSHAのmain push CI全3ジョブとWindows通信遮断・Setup lifecycle成功、pin、保護environmentを要求。参照の入力は実地検収を自動的に証明しない。PFX adapterはprovider選択/権利/保護environmentの承認後のみ。秘密値・証明書をこのチャットに送らない。
