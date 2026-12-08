@@ -26,7 +26,7 @@ ROOT_REL = {OFFICE+"officeDocument":"xl/workbook.xml",
 BOOK_REL = {OFFICE+"styles":"xl/styles.xml",OFFICE+"theme":"xl/theme/theme1.xml"}
 SHEET_TAGS = set(("worksheet sheetPr outlinePr pageSetUpPr dimension sheetViews sheetView pane selection "
                   "sheetFormatPr cols col sheetData row c is t v mergeCells mergeCell pageMargins "
-                  "dataValidations dataValidation formula1").split())
+                  "dataValidations dataValidation formula1 f").split())
 
 def _root(z,path):
     return fromstring(z.read(path),forbid_dtd=True,forbid_entities=True,forbid_external=True)
@@ -55,6 +55,35 @@ def _rels(z,path,base,names):
             result[rid]=(kind,target)
         else:raise ValueError("Unknown relationship mode")
     return result
+
+def _check_formulas(sheet):
+    cells={}
+    for c in sheet.iter(S+"c"):
+        addr=c.get("r","")
+        if addr in cells:raise ValueError("Duplicate cell")
+        cells[addr]=c
+    checked=0
+    for addr,c in cells.items():
+        f=c.find(S+"f")
+        if f is None:continue
+        checked+=1
+        row=re.fullmatch(r"[A-Z]{1,3}([1-9][0-9]{0,4})",addr)
+        value=f.text or ""
+        m=re.fullmatch(r"SUM\(([A-Z]{1,3}[1-9][0-9]{0,4}(?:,[A-Z]{1,3}[1-9][0-9]{0,4}){0,7})\)",value)
+        cache=c.find(S+"v")
+        if not row or not m or f.attrib or len(c.findall(S+"f"))!=1 or c.get("t","n")!="n" or (cache is not None and cache.text not in (None,"")):
+            raise ValueError("Unexpected formula")
+        args=m.group(1).split(",")
+        if len(set(args))!=len(args):raise ValueError("Duplicate formula operand")
+        for ref in args:
+            target=cells.get(ref)
+            match=re.fullmatch(r"[A-Z]{1,3}([1-9][0-9]{0,4})",ref)
+            if ref==addr or match.group(1)!=row.group(1) or target is None or target.find(S+"f") is not None or target.get("t","n")!="n":
+                raise ValueError("Unsafe formula operand")
+            v=target.find(S+"v")
+            if v is not None and v.text and not re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?",v.text):
+                raise ValueError("Non-numeric formula operand")
+    if checked!=sum(1 for _ in sheet.iter(S+"f")):raise ValueError("Unexpected formula position")
 
 def check_package(z,names,output=False):
     """Accept the normal XLSX workbook/sheet graph. Reject alternate sheet paths."""
@@ -112,6 +141,7 @@ def check_package(z,names,output=False):
                 raise ValueError("Unexpected workbook feature")
         for path in seen:
             sheet=_root(z,path)
+            _check_formulas(sheet)
             for e in sheet.iter():
                 if not e.tag.startswith(S) or e.tag[len(S):] not in SHEET_TAGS:raise ValueError("Unexpected worksheet feature")
                 if e.tag==S+"dataValidation":

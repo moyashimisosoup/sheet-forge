@@ -15,6 +15,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import range_boundaries
 from .audit import TextAudit
+from .generators import EXTRA_KINDS, parameters, varied
 from .styles import SafeStyle, capture, apply, height
 from .core import (ForgeError, MAX_ARCHIVE, MAX_ROWS, MAX_COLS, MAX_CELLS,
                    MAX_SHEETS, SAFE_FORMATS, KINDS, _kind, _value)
@@ -64,6 +65,11 @@ def _literal(ws, row, col, value):
     return cell
 
 def _classify(label, cells):
+    h=label.casefold()
+    if any(k in h for k in ("郵便番号","postal code","postcode","zip code")):return "postal"
+    values=[x.value for x in cells if x.value is not None and x.data_type!="f"]
+    if values and all(type(v) is time for v in values):return "time"
+    if values and all(type(v) is datetime for v in values) and any(v.time()!=time() for v in values):return "datetime"
     kind = _kind(label,cells)
     if kind != "text":
         return kind
@@ -150,6 +156,7 @@ class Rule:
     link_role: str = "row"
     blank_every: int = 0
     approved_retention: bool = False
+    parameters: str = ""
 
 def _retainable(cell):
     v=cell.value
@@ -409,11 +416,19 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
         dimensions[r.sheet]=(max(old[0],right),max(old[1],last))
     if sum(c*n for c,n in dimensions.values())>MAX_CELLS:
         raise ForgeError("Output cell limit")
-    allowed = KINDS|{"blank","remove","retain"}
+    allowed = KINDS|EXTRA_KINDS|{"blank","remove","retain"}
+    parsed_rules={}
     groups={}
     for r in project.regions:
         for f in r.fields:
             rule=rules.get((r.key,f.column),Rule(f.kind,f.pattern))
+            try: parsed_rules[(r.key,f.column)]=parameters(rule.kind,rule.parameters)
+            except (ValueError,TypeError,OverflowError):raise ForgeError("Invalid generator settings") from None
+            if rule.kind=="sum":
+                for operand in parsed_rules[(r.key,f.column)]:
+                    other=next((x for x in r.fields if x.column==operand),None)
+                    if operand==f.column or other is None or rules.get((r.key,operand),Rule(other.kind,other.pattern)).kind!="number":
+                        raise ForgeError("Sum requires numeric generated columns in the same table")
             if rule.kind=="retain" and (not rule.approved_retention or not f.retention_safe or counts[r.key]!=r.visible_rows or len(f.retained_values)!=counts[r.key] or rule.blank_every or rule.link):
                 raise ForgeError("Retention requires explicit approval, safe literal values and matching original row count")
             if rule.approved_retention and rule.kind!="retain":raise ForgeError("Unexpected retention approval")
@@ -467,6 +482,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
     sheets={}
     region_schema=[]
     retained_cells={}
+    expected_formulas={}
     retained_columns=0
     try:
         for i,r in enumerate(project.regions,1):
@@ -526,11 +542,13 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                 dim=ws.column_dimensions[get_column_letter(outcol)]
                 dim.width=max(dim.width if len(layouts[r.sheet])>1 else 0,f.width)
                 if rule.kind=="retain":retained_columns+=1
-                output_fields.append({"column":outcol,"label":label,"header_row":label_row,"kind":rule.kind,"number_format":f.fmt,"id_pattern":(rule.pattern or "UUUU-DDDDDD") if rule.kind=="id" else None,"category_count":(rule.category_count or f.category_count) if rule.kind=="category" else None,"link_role":rule.link_role,"link_group":list(groups).index(rule.link)+1 if rule.link else None,"blank_every":rule.blank_every})
+                params=parsed_rules[(r.key,f.column)]
+                fmt=("0"+("."+"0"*params[2] if params[2] else "")) if rule.kind=="number" and params else (f.fmt if rule.kind=="date" and f.fmt in {"yyyy-mm-dd","yyyy/mm/dd","m/d","mm/dd"} else "yyyy-mm-dd") if rule.kind=="date" else "yyyy-mm-dd hh:mm" if rule.kind=="datetime" else "hh:mm" if rule.kind=="time" else "General" if rule.kind in {"sum","postal"} else f.fmt
+                output_fields.append({"column":outcol,"label":label,"header_row":label_row,"kind":rule.kind,"number_format":fmt,"generator_parameters":([str(x) for x in params] if rule.kind in {"date","datetime"} else list(params)),"id_pattern":(rule.pattern or "UUUU-DDDDDD") if rule.kind=="id" else None,"category_count":(rule.category_count or f.category_count) if rule.kind=="category" else None,"link_role":rule.link_role,"link_group":list(groups).index(rule.link)+1 if rule.link else None,"blank_every":rule.blank_every})
                 for n in range(1,counts[r.key]+1):
                     if rule.kind=="blank" or (rule.blank_every and n%rule.blank_every==0):
                         cell=ws.cell(header_row+n,outcol)
-                        cell.number_format=f.fmt
+                        cell.number_format=fmt
                         apply(cell,f.data_style,preserve_palette)
                         continue
                     pat=rule.pattern or "UUUU-DDDDDD"
@@ -544,11 +562,19 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                     elif rule.kind=="retain":
                         v=f.retained_values[n-1]
                         retained_cells[(title,header_row+n,outcol)]=v
+                    elif rule.kind=="sum":
+                        row=header_row+n
+                        value="=SUM("+",".join(get_column_letter(mapping[col])+str(row) for col in params)+")"
+                        cell=ws.cell(row,outcol,value)
+                        cell.number_format=fmt;apply(cell,f.data_style,preserve_palette)
+                        expected_formulas[(title,row,outcol)]=value
+                        continue
+                    elif rule.kind in {"postal","time","datetime","date","name","kana","address"} or (rule.kind=="number" and params):v=varied(rule.kind,n,params)
                     elif rule.kind=="number" and f.fmt.endswith("%"):v=((n*7)%101)/100
                     elif rule.kind=="number" and f.fmt in {"0.0","0.00","0.000","#,##0.00"}:v=((n*7)%101)+0.25
                     else: v=_value(rule.kind,n)
                     cell = _literal(ws,header_row+n,outcol,v)
-                    cell.number_format = "yyyy-mm-dd" if rule.kind=="date" else f.fmt
+                    cell.number_format = fmt
                     apply(cell,f.data_style,preserve_palette)
                 if rule.kind=="category" and counts[r.key]:
                     formula='"'+",".join(f"Group-{i}" for i in range(1,(rule.category_count or f.category_count)+1))+'"'
@@ -594,6 +620,10 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
             for row in ws.iter_rows():
                 for c in row:
                     key=(ws.title,c.row,c.column)
+                    if key in expected_formulas:
+                        if c.data_type!="f" or c.value!=expected_formulas[key]:raise ForgeError("Generated formula mismatch")
+                        continue
+                    if c.data_type=="f":raise ForgeError("Unexpected output formula")
                     if key in retained_cells:
                         expected_value=retained_cells[key]
                         # Date-only values can reopen as midnight datetime; do not coerce other types.
@@ -607,7 +637,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                         checker=source_audit if approved_cells.get(key)==normalized else audit
                         if checker.matches(normalized):raise ForgeError("Source text collision; candidate blocked")
         for ws in check.worksheets:
-            if any(c.data_type=="f" or c.comment or c.hyperlink for row in ws.iter_rows() for c in row):
+            if any(c.comment or c.hyperlink for row in ws.iter_rows() for c in row):
                 raise ForgeError("Unexpected output content")
     finally:
         check.close()
@@ -616,7 +646,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
         output_schema.append({**regs[0],"regions":regs} if len(regs)==1 else {"sheet_name":title,"regions":regs,"fields":[f for r in regs for f in r["fields"]]})
     return raw,{"status":"review_required","sheets":len(expected),"regions":len(region_schema),"requested_rows":rows,"generated_rows":list(counts.values()),"preserve_coordinates":preserve_coordinates,"approximate_palette":preserve_palette,
                 "output_schema":{"schema_version":2,"status":"review_required","sheets":output_schema},
-                "retained_columns":retained_columns,"retained_cells":len(retained_cells),
+                "retained_columns":retained_columns,"retained_cells":len(retained_cells),"generated_formulas":len(expected_formulas),
                 "checks":["fresh_workbook","zip_allowlist","relationship_and_content_type_audit","reopened","normalized_exact_and_bounded_substring_collision"],
                 "limitations":["not anonymous by guarantee","numeric non-ID values, arbitrary fragments and indirect identifiers not comprehensively audited",
                                "user review mandatory; explicitly retained cells contain original values","synthetic fixtures only"]}

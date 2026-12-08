@@ -85,7 +85,7 @@ def _check_zip(raw: bytes, *, output: bool = False) -> None:
                             r, c = coordinate_to_tuple(e.attrib["r"])
                             if r > MAX_ROWS or c > MAX_COLS or cell_count > MAX_CELLS:
                                 raise ForgeError("Cell limit")
-                        if output and e.tag in {NS+"f", NS+"hyperlink", NS+"drawing", NS+"legacyDrawing"}:
+                        if output and e.tag in {NS+"hyperlink", NS+"drawing", NS+"legacyDrawing"}:
                             raise ForgeError("Unexpected output feature")
         if "[Content_Types].xml" not in names or "xl/workbook.xml" not in names:
             raise ForgeError("Not a supported workbook")

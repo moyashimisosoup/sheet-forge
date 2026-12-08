@@ -121,3 +121,11 @@ class PackageAuditTests(unittest.TestCase):
         with self.assertRaises(ForgeError):_check_zip(bad,output=True)
         bad=self.rewrite(raw,"xl/workbook.xml",lambda b:b.replace(b"</workbook>",b'<definedNames><definedName name="Synthetic">1</definedName></definedNames></workbook>'))
         with self.assertRaises(ForgeError):_check_zip(bad,output=True)
+
+    def test_output_formula_allowlist(self):
+        w=Workbook();s=w.active;s.append([1,2,"=SUM(A1,B1)"])
+        buf=io.BytesIO();w.save(buf);w.close()
+        raw=buf.getvalue();_check_zip(raw,output=True)
+        for formula in (b"SUM(A2,B1)",b"SUM(A1,C1)",b"SUM(A1,A1)",b"WEBSERVICE(&quot;https://example.invalid&quot;)",b"SUM(A1:B1)"):
+            bad=self.rewrite(raw,"xl/worksheets/sheet1.xml",lambda b:b.replace(b"SUM(A1,B1)",formula))
+            with self.assertRaises(ForgeError):_check_zip(bad,output=True)

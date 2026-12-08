@@ -18,7 +18,7 @@ from sheet_forge.launcher import signal_ready
  
 KINDS_JA = {"name":"氏名","kana":"フリガナ","email":"メール","phone":"電話",
 "address":"住所","id":"ID","category":"選択肢","date":"日付","number":"数値",
-"bool":"真偽値","text":"自由記述","blank":"空欄化","remove":"除外","retain":"元値を保持（要承認）"}
+"bool":"真偽値","text":"自由記述","blank":"空欄化","remove":"除外",retain":"元値を保持（要承認）","postal":"郵便番号","time":"時刻","datetime":"日時","sum":"合計式（合成列）"}
 REVERSE = {v:k for k,v in KINDS_JA.items()}
 
 class StudioApp:
@@ -137,9 +137,13 @@ class StudioApp:
         self.role=tk.StringVar(value="行連動")
         ttk.Label(edit,text="ID連動の種類").grid(row=4,column=0,sticky="w")
         ttk.Combobox(edit,state="readonly",textvariable=self.role,values=["行連動","主キー","参照キー"],width=14).grid(row=4,column=1,sticky="w")
+        self.parameters=tk.StringVar(value="")
         self.blank_every=tk.StringVar(value="0")
         ttk.Label(edit,text="空欄間隔（0=なし）").grid(row=5,column=0,sticky="w")
         ttk.Spinbox(edit,from_=0,to=1000,textvariable=self.blank_every,width=7).grid(row=5,column=1,sticky="w")
+        ttk.Label(edit,text="詳細規則（任意）").grid(row=6,column=0,sticky="w")
+        ttk.Entry(edit,textvariable=self.parameters,width=35).grid(row=6,column=1,columnspan=2,sticky="ew")
+        ttk.Label(edit,text="数値: -10,100,2 / 日付: 2000-01-01,2000-12-31 / 合計: A,B（元列記号）",wraplength=570).grid(row=7,column=0,columnspan=3,sticky="w")
         self.preview_text=tk.Text(result,wrap="none",state="disabled",font=("Consolas",10))
         self.preview_text.pack(fill="both",expand=True)
         self.preview_text.configure(takefocus=True)
@@ -415,6 +419,7 @@ class StudioApp:
         self.category_count.set(str(r.category_count or f.category_count))
         self.role.set({"row":"行連動","primary":"主キー","foreign":"参照キー"}[r.link_role])
         self.blank_every.set(str(r.blank_every))
+        self.parameters.set(r.parameters)
 
     def apply(self):
         if not self.active or not self.table.selection(): return
@@ -437,7 +442,7 @@ class StudioApp:
                 return
             retain=True;blank=0
             self.same_rows.set(True)
-        self.rules[(self.active.key,col)]=Rule(k,self.pattern.get().strip() if k=="id" else "",self.keep.get(),self.link.get().strip() if k=="id" else "",count,{"行連動":"row","主キー":"primary","参照キー":"foreign"}[self.role.get()] if k=="id" else "row",blank,retain)
+        self.rules[(self.active.key,col)]=Rule(k,self.pattern.get().strip() if k=="id" else "",self.keep.get(),self.link.get().strip() if k=="id" else "",count,{"行連動":"row","主キー":"primary","参照キー":"foreign"}[self.role.get()] if k=="id" else "row",blank,retain,self.parameters.get().strip() if k in {"number","date","datetime","sum"} else "")
         self.invalidate(); self.choose_sheet()
         if self.table.exists(str(col)):
             self.table.selection_set(str(col)); self.table.see(str(col)); self.choose_field()
@@ -508,6 +513,8 @@ class StudioApp:
                 "Each relational group requires one nonempty primary":"連動グループには主キーを1列だけ指定してください。参照キーがある場合は主キーの行数が必要です。",
                 "Inconsistent linked ID pattern or storage type":"連動グループのID形式と数値/文字の型を統一してください。",
                 "Output cell limit":"生成範囲が大きすぎます。表範囲または行数を縮小してください。",
+                "Invalid generator settings":"詳細規則を確認してください。数値は最小,最大,小数桁、日付は開始,終了、合計は元の列記号をカンマ区切りで指定します。",
+                "Sum requires numeric generated columns in the same table":"合計式には同じ表内の数値生成列だけを指定してください。保持列、除外列、数式列は指定できません。",
             }
             messagebox.showerror("生成停止",messages.get(str(exc),"規則、範囲、元情報との一致、生成行数を確認してください。"))
         except Exception:
