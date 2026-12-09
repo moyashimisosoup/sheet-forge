@@ -15,6 +15,7 @@ from sheet_forge.core import save_candidate, KINDS, ForgeError
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 from sheet_forge.studio import load_project, scan_layouts, build, Rule
+from sheet_forge.schema_import import load_schema
 from sheet_forge.privacy import notices,risks,ensure_exportable,build_protected,standard_rules
 from sheet_forge import export_preferences
 from sheet_forge.version import VERSION, TRUSTED_SIGNER_SHA256
@@ -100,11 +101,12 @@ class StudioApp:
         self.page=0
         landing=self.pages[0]
         card=ttk.Frame(landing,padding=24);card.pack(fill="x",pady=16)
-        ttk.Label(card,text="Excelから開発用サンプルを作る",style="Heading.TLabel").pack(anchor="w",pady=(0,12))
-        ttk.Label(card,text="1. Excelを選ぶ   2. 項目名・型を確認する   3. ダミーExcelを保存する",wraplength=680).pack(anchor="w",pady=4)
+        ttk.Label(card,text="開発用サンプルを作る",style="Heading.TLabel").pack(anchor="w",pady=(0,12))
+        ttk.Label(card,text="1. Excel / 構造JSONを選ぶ   2. 項目名・型を確認する   3. ダミーExcelを保存する",wraplength=680).pack(anchor="w",pady=4)
         ttk.Label(card,text="元のExcelは変更しません。セル値は新しい架空データへ置き換えます。",wraplength=680).pack(anchor="w",pady=4)
         actions=ttk.Frame(card);actions.pack(fill="x",pady=18)
         ttk.Button(actions,text="Excelを選択",style="Primary.TButton",command=self.open).pack(side="left")
+        ttk.Button(actions,text="構造JSONを開く",command=self.open_json).pack(side="left",padx=10)
         ttk.Label(card,text="評価版：機密実データを使わず、同梱の架空帳票で検収してください。",style="Hint.TLabel",wraplength=660).pack(anchor="w")
         analysis=self.pages[1]
         tools=ttk.Frame(analysis,padding=(0,0,0,8));tools.pack(fill="x")
@@ -129,7 +131,7 @@ class StudioApp:
         self.sheets=tk.Listbox(left,exportselection=False,height=6,width=23,font=font,relief="flat",highlightthickness=1,highlightbackground="#D1D7DE")
         self.sheets.pack(fill="both",expand=True,pady=5)
         self.sheets.bind("<<ListboxSelect>>",self.choose_sheet)
-        ttk.Button(left,text="表の範囲を変更",command=self.edit_layout).pack(fill="x",pady=3)
+        self.edit_layout_btn=ttk.Button(left,text="表の範囲を変更",command=self.edit_layout);self.edit_layout_btn.pack(fill="x",pady=3)
         ttk.Button(left,text="表・書式の設定…",command=self.toggle_layout).pack(fill="x",pady=3)
         self.range_var=tk.StringVar()
         self.depth_var=tk.StringVar(value="1")
@@ -235,7 +237,7 @@ class StudioApp:
         for row,label,var in ((1,"セル範囲（例 A1:F20）",self.range_var),(2,"見出し行数（1〜5）",self.depth_var)):
             ttk.Label(frame,text=label).grid(row=row,column=0,sticky="w",pady=3)
             ttk.Entry(frame,textvariable=var,width=18).grid(row=row,column=1,sticky="ew")
-        ttk.Button(frame,text="範囲を再解析",command=lambda:(self.reselect(),d.destroy())).grid(row=3,column=1,sticky="e",pady=5)
+        ttk.Button(frame,text="範囲を再解析",command=lambda:(self.reselect(),d.destroy()),state="normal" if self.path else "disabled").grid(row=3,column=1,sticky="e",pady=5)
         ttk.Separator(frame).grid(row=4,column=0,columnspan=2,sticky="ew",pady=8)
         ttk.Label(frame,text="この表の生成行数（空欄＝共通）").grid(row=5,column=0,sticky="w")
         ttk.Entry(frame,textvariable=self.region_count,width=10).grid(row=5,column=1,sticky="w")
@@ -585,7 +587,9 @@ class StudioApp:
         self.default_headers.set(True);self.mode.set("標準");self.change_mode()
         self.notice_count.set("構造情報")
         self.generate_btn.configure(state="normal")
-        self.show_page(0);self.status.set("Excelを選択してください。")
+        self.same_rows.set(False);self.coordinates.set(True);self.palette.set(False)
+        self.edit_layout_btn.configure(state="normal");self.tabs.tab(1,state="normal");self.tabs.select(0)
+        self.show_page(0);self.status.set("Excelまたは構造JSONを選択してください。")
 
     def open(self):
         if self.update_busy:
@@ -595,6 +599,33 @@ class StudioApp:
             p=filedialog.askopenfilename(filetypes=[("Excel workbook","*.xlsx")])
             if p:self.open_project(Path(p))
         finally:self.input_busy=False
+
+    def open_json(self):
+        if self.update_busy or self.input_busy:return
+        self.input_busy=True
+        try:
+            p=filedialog.askopenfilename(filetypes=[("Sheet Forge 構造JSON","*.json")])
+            if p:self.open_schema(Path(p))
+        finally:self.input_busy=False
+
+    def open_schema(self,p):
+        if self.update_busy:return
+        previous=self.input_busy;self.input_busy=True
+        try:
+            imported=load_schema(Path(p))
+            self.reset()
+            self.project=imported.project;self.rules=imported.rules
+            self.approved_sheets=imported.sheets
+            self.same_rows.set(True);self.coordinates.set(True);self.palette.set(imported.styles)
+            self.edit_layout_btn.configure(state="disabled");self.tabs.tab(1,state="disabled")
+            self.populate()
+            if "decision_block" in self.project.notices:
+                self.status.set("合否判定等の語を検出したため出力禁止です。")
+            else:
+                self.status.set("構造JSONを読み込みました。元データなしで生成できます。"+(f" 元の数式・値保持 {imported.substitutions}列は架空値に置き換えます。" if imported.substitutions else ""))
+        except ForgeError:
+            messagebox.showerror("JSON読み込み停止","Sheet Forgeで保存した構造JSON（形式v2）と、範囲・項目・生成規則を確認してください。")
+        finally:self.input_busy=previous
 
     def open_project(self,p):
         if self.update_busy:return

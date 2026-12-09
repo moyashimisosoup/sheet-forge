@@ -5,7 +5,7 @@ import re
 import unicodedata
 import zipfile
 from dataclasses import replace
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, asdict
 from datetime import date, datetime, time, timedelta
 import math
 from collections import Counter
@@ -651,6 +651,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                 params=parsed_rules[(r.key,f.column)]
                 fmt=output_format(rule.kind,f.fmt,params,f.numeric_id and set(rule.pattern or "UUUU-DDDDDD")=={"D"})
                 output_fields.append({"column":outcol,"label":label,"header_row":label_row,"kind":rule.kind,"number_format":fmt,"generator_parameters":([str(x) for x in params] if rule.kind in {"date","datetime"} else [mapping[x] for x in params] if rule.kind=="sum" else list(params)),"id_pattern":(rule.pattern or "UUUU-DDDDDD") if rule.kind=="id" else None,"category_count":(rule.category_count or f.category_count) if rule.kind=="category" else None,"link_role":rule.link_role,"link_group":list(groups).index(rule.link)+1 if rule.link else None,"blank_every":rule.blank_every})
+                output_fields[-1].update({"width":f.width,"numeric_id":bool(rule.kind=="id" and f.numeric_id and set(rule.pattern or "UUUU-DDDDDD")=={"D"}),"header_style":asdict(capture(cell,True)),"data_style":asdict(f.data_style if preserve_palette else replace(f.data_style,foreground="000000",background=None))})
                 for n in range(1,counts[r.key]+1):
                     if rule.kind=="blank" or (rule.blank_every and n%rule.blank_every==0):
                         cell=ws.cell(header_row+n,outcol)
@@ -718,7 +719,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                 ws.merge_cells(start_row=b,start_column=a,end_row=d,end_column=c)
             if len(layouts[r.sheet])==1:ws.freeze_panes=f"A{header_row+1}"
             expected[title]=max(expected.get(title,0),outcol)
-            region_schema.append({"sheet_name":title,"region":i,"header_start":header_start,"header_depth":r.header_depth,"rows":counts[r.key],"merges":preserved_merges,"fields":output_fields})
+            region_schema.append({"sheet_name":title,"region":i,"header_start":header_start,"header_depth":r.header_depth,"rows":counts[r.key],"merges":preserved_merges,"fields":output_fields,"header_heights":[r.header_heights[j] if j<len(r.header_heights) else 15 for j in range(r.header_depth)],"data_height":r.data_height})
         out = io.BytesIO()
         wb.save(out)
         raw = out.getvalue()

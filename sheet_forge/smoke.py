@@ -118,6 +118,13 @@ def run():
                 app.restore_reminder()
                 preference.assert_called_once_with(False)
             assert not app.hide_reminder
+            schema_path=Path(d)/"structure.json"
+            import json
+            schema_path.write_text(json.dumps(app.report["output_schema"]),encoding="utf-8")
+            app.reset();app.open_schema(schema_path)
+            assert app.project and app.path is None and app.same_rows.get()
+            assert str(app.edit_layout_btn.cget("state"))=="disabled"
+            app.preview();assert app.candidate and app.page==2
             app.reset()
             from sheet_forge.evaluation_feed import Evaluation
             with patch("sheet_forge.gui.messagebox.askyesno",return_value=True),patch("sheet_forge.gui.webbrowser.open",return_value=True) as browser,patch("sheet_forge.gui.messagebox.showinfo"):
