@@ -5,6 +5,7 @@ Everything here runs locally. Questions may quote headings and formulas on scree
 from __future__ import annotations
 from dataclasses import dataclass, replace
 from .core import ForgeError
+from .formula import validate
 from .privacy import build_protected, risky_heading, standard_rules, ensure_exportable
 from .studio import Rule, build
 
@@ -30,13 +31,44 @@ def short(label, limit=28):
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
+# Plausible sizes by heading alone; the numbers in the source are never consulted.
+RANGES = ((("年齢", "年令"), "18,79,0"), (("満足度", "評価", "5段階"), "1,5,0"), (("点", "国語", "数学", "英語", "理科", "社会", "スコア"), "0,100,0"),
+          (("金額", "料金", "売上", "費用", "会費", "請求", "給与", "予算"), "1000,98000,0"), (("単価", "価格", "定価"), "100,9800,0"),
+          (("数量", "個数", "人数", "件数", "回数", "枚数", "冊数", "在庫"), "1,60,0"), (("身長",), "145,190,0"), (("体重",), "40,95,0"), (("年度", "西暦"), "2015,2025,0"))
+
+
+def number_range(f):
+    """Only for whole-number formats: a range would replace decimals or percentages."""
+    if f.fmt not in ("General", "0", "#,##0"):
+        return ""
+    return next((value for words, value in RANGES if any(w in f.label for w in words)), "")
+
+
+def rule_for(f, kind, shown, **options):
+    """A fresh rule for one column. A hidden heading also hides the range chosen from it."""
+    return Rule(kind, f.pattern if kind == "id" else "", shown, parameters=number_range(f) if shown and kind == "number" else "", **options)
+
+
 def default_rules(project, keep=True):
     """Headings stay, except where the first row may be a record or a heading looks organisation-internal."""
     rules = {}
     for r in project.regions:
         for f in r.fields:
-            rules[(r.key, f.column)] = Rule(f.kind, f.pattern if f.kind == "id" else "",
-                                            keep and bool(f.label) and not r.header_doubt and not risky_heading(f.label))
+            shown = keep and bool(f.label) and not r.header_doubt and not risky_heading(f.label)
+            rules[(r.key, f.column)] = rule_for(f, f.kind, shown)
+    return rules
+
+
+def keep_formula(project, rules, key):
+    """Approve one formula column. Its operands have to be generated as plain numbers."""
+    rules = dict(rules)
+    fields = {f.column: f for r in project.regions if r.key == key[0] for f in r.fields}
+    f = fields[key[1]]
+    rules[key] = rule_for(f, "formula", rules[key].approved_label, approved_formula=True)
+    for column in validate(f.formula_template[1], f.formula_template[0], lambda c: True):
+        other = fields.get(column)
+        if other and not other.formula_template and rules[(key[0], column)].kind in ("serial", "id"):
+            rules[(key[0], column)] = rule_for(other, "number", rules[(key[0], column)].approved_label)
     return rules
 
 
@@ -86,7 +118,7 @@ def answer(project, rules, question, value):
     if kind == "header":
         for key, f in fields.items():
             if key[0] == question.key[1]:
-                rules[key] = replace(rules[key], approved_label=bool(value and f.label and not risky_heading(f.label)))
+                rules[key] = rule_for(f, rules[key].kind, bool(value and f.label and not risky_heading(f.label)))
     elif kind == "risky":
         for key, f in fields.items():
             if f.label and risky_heading(f.label):
@@ -94,10 +126,10 @@ def answer(project, rules, question, value):
     elif kind == "formula":
         for key, f in fields.items():
             if f.formula_template:
-                rules[key] = Rule("formula" if value else "number", approved_label=rules[key].approved_label, approved_formula=bool(value))
+                rules = keep_formula(project, rules, key) if value else {**rules, key: rule_for(f, "number", rules[key].approved_label)}
     elif kind == "kind":
         key = question.key[1:]
-        rules[key] = Rule(value, fields[key].pattern if value == "id" else "", rules[key].approved_label)
+        rules[key] = rule_for(fields[key], value, rules[key].approved_label)
     return rules
 
 

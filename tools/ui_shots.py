@@ -9,6 +9,7 @@ import ctypes
 import struct
 import sys
 import tempfile
+import time
 import tkinter as tk
 import zlib
 from ctypes import wintypes
@@ -95,6 +96,7 @@ def main():
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     from sheet_forge.dpi import configure_dpi
+    from openpyxl import Workbook
     from sheet_forge.fixture import create
     from sheet_forge.gui import StudioApp
 
@@ -112,12 +114,15 @@ def main():
     def shot(window, name):
         if args.only and args.only != name:
             return
-        window.update()
+        # Tk paints on idle; give the first exposure time or the capture is black.
+        for _ in range(12):
+            window.update()
+            time.sleep(0.02)
         bad = clipped(window)
         capture(window, args.out / f"{name}.png")
         print(f"{name}: {window.winfo_width()}x{window.winfo_height()} clipped={bad}")
 
-    def dialog(name, call, box=None):
+    def dialog(name, call):
         def wait(self, window=None):
             target = window or self
             shot(target, name)
@@ -128,20 +133,33 @@ def main():
     errors = []
     with tempfile.TemporaryDirectory() as folder, \
             patch("tkinter.messagebox.showerror", side_effect=lambda *a, **k: errors.append(a)), \
+            patch("tkinter.messagebox.showinfo", side_effect=lambda *a, **k: errors.append(a)), \
             patch("tkinter.messagebox.askyesno", return_value=True):
         source = Path(folder) / "synthetic.xlsx"
         create(source)
         app = StudioApp(root)
+        app.hide_reminder = True
         shot(root, "1-input")
+        app.try_sample()
+        shot(root, "2-result-question")
+        app.skip_questions()
+        shot(root, "3-result")
         app.open_project(source)
-        shot(root, "2-analysis")
-        dialog("2b-layout", app.toggle_layout)
-        dialog("2c-rules", app.toggle_rules)
-        dialog("2d-range", app.edit_layout)
-        if app.project:
-            app.preview()
-            shot(root, "3-output")
-        dialog("3b-sharing", app.sharing_help)
+        shot(root, "4-result-two-tables")
+        app.open_detail()
+        shot(root, "5-detail")
+        dialog("5b-options", app.toggle_layout)
+        dialog("5c-column", app.toggle_rules)
+        dialog("5d-range", app.edit_layout)
+        app.leave_detail()
+        dialog("6-sharing", lambda: app._sharing_dialog(True))
+        blocked = Path(folder) / "blocked.xlsx"
+        w = Workbook()
+        w.active.append(["合否判定", "番号"])
+        w.active.append(["Synthetic", 1])
+        w.save(blocked)
+        app.open_project(blocked)
+        shot(root, "7-blocked")
     root.destroy()
     for item in errors:
         print("dialog error:", item)

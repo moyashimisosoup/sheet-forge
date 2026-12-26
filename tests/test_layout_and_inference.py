@@ -16,6 +16,7 @@ class FakeCell:
     def __init__(self, value):
         self.value = value
         self.data_type = "f" if isinstance(value, str) and value.startswith("=") else "s"
+        self.number_format = "General"
 
 
 def kind(label, *values):

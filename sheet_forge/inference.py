@@ -27,6 +27,7 @@ HINTS = (
     ("category", ("区分", "分類", "所属", "種別", "性別", "部署", "クラス"), ("category",)),
 )
 NOT_HINT = ("カナダ",)
+AMOUNT = ("年齢", "金額", "料金", "売上", "費用", "会費", "請求額", "給与", "予算", "単価", "価格", "定価", "数量", "個数", "人数", "件数", "回数", "枚数", "冊数", "在庫", "点数", "得点", "合計", "小計")
 PERSON = ("保護者", "記入者", "申請者", "申込者", "参加者", "名前", "お客様", "顧客")
 MAYBE_PERSON = ("担当", "代表", "責任者", "窓口")
 CONTACT = ("連絡先", "contact")
@@ -142,8 +143,10 @@ def _text(label, values, shape):
     return "text", ()
 
 
-def _number(label, values):
+def _number(label, values, comma=False):
     said = hint(label)
+    if not said and (comma or any(w in normal(label) for w in AMOUNT)):
+        return "number", ()  # A quantity, even when it happens to run 1, 2, 3 or has many digits.
     whole = all(isinstance(v, int) or float(v).is_integer() for v in values)
     if said in ("phone", "postal"):
         return said, ()
@@ -173,7 +176,8 @@ def classify(label, cells, shape=""):
     if main == "date":
         return ("datetime" if any(isinstance(v, datetime) and v.time() != time() for v in values) else "date"), ()
     if main == "number":
-        return _number(label, [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)])
+        return _number(label, [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)],
+                       any("," in (c.number_format or "") for c in cells if c.value is not None))
     if main == "text":
         return _text(label, [v for v in values if isinstance(v, str)], shape)
     return main, ()

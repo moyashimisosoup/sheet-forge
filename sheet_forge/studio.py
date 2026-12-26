@@ -85,7 +85,9 @@ DATE_FORMATS={"yyyy-mm-dd","yyyy/mm/dd","m/d","mm/dd"}
 def output_format(kind,fmt,params,numeric_id):
     if kind=="serial":return fmt if fmt in {"General","0"} or re.fullmatch(r"0{2,12}",fmt) else "General"
     if kind=="number":
-        if params:return "0"+("."+"0"*params[2] if params[2] else "")
+        if params:
+            if fmt==("#,##0" if not params[2] else "#,##0."+"0"*params[2]) and fmt in NUMBER_FORMATS:return fmt
+            return "0"+("."+"0"*params[2] if params[2] else "")
         return fmt if fmt in NUMBER_FORMATS or re.fullmatch(r"0{2,12}",fmt) else "General"
     if kind=="id":return fmt if numeric_id and re.fullmatch(r"0{2,12}",fmt) else "General" if numeric_id else "@"
     if kind=="date":return fmt if fmt in DATE_FORMATS else "yyyy-mm-dd"
@@ -701,9 +703,10 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                         finish(ws.cell(row,outcol,value))
                         expected_formulas[(title,row,outcol)]=value
                         continue
-                    elif rule.kind in {"postal","time","datetime","date","name","kana","address","serial"} or (rule.kind=="number" and params):v=varied(rule.kind,ordinal_n if rule.kind in {"name","kana","address","postal"} else n,params)
-                    elif rule.kind=="number" and f.fmt.endswith("%"):v=((n*7)%101)/100
-                    elif rule.kind=="number" and f.fmt in {"0.0","0.00","0.000","#,##0.00"}:v=((n*7)%101)+0.25
+                    elif rule.kind in {"postal","time","datetime","date","name","kana","address","serial"} or (rule.kind=="number" and params):v=varied(rule.kind,ordinal_n if rule.kind in {"name","kana","address","postal"} else n,params,outcol-1)
+                    elif rule.kind=="number" and f.fmt.endswith("%"):v=((n*7+(outcol-1)*37)%101)/100
+                    elif rule.kind=="number" and f.fmt in {"0.0","0.00","0.000","#,##0.00"}:v=((n*7+(outcol-1)*37)%101)+0.25
+                    elif rule.kind=="number":v=(n*7+(outcol-1)*37)%101  # columns differ from each other
                     else: v=_value(rule.kind,ordinal_n if rule.kind in {"email","phone","text"} else n)
                     cell = _literal(ws,header_row+n,outcol,v)
                     if rule.kind=="retain":

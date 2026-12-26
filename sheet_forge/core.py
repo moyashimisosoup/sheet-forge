@@ -254,10 +254,20 @@ def generate(schema: Schema, rows: int = 10, overrides: dict[tuple[int,int],str]
     _check_zip(result, output=True)
     return result
 
+def write_new(path: Path, raw: bytes) -> None:
+    """Create a file or nothing: never overwrite, never leave a partial file behind."""
+    with path.open("xb") as f:
+        try:
+            f.write(raw)
+            f.flush()
+        except BaseException:
+            f.close()
+            path.unlink(missing_ok=True)
+            raise
+
 def save_candidate(raw: bytes, path: Path) -> None:
     """Explicit candidate save; never overwrite a file."""
     if path.suffix.lower() != ".xlsx":
         raise ForgeError("Output must be xlsx")
     _check_zip(raw, output=True)
-    with path.open("xb") as f:
-        f.write(raw)
+    write_new(path, raw)

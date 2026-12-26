@@ -28,11 +28,11 @@ def parameters(kind, raw):
         return cols
     raise ValueError("Invalid generator settings")
 
-def varied(kind,n,parsed):
+def varied(kind,n,parsed,salt=0):
     # First two rows are lower/upper boundary cases; subsequent rows cover interior.
     if kind=="number" and parsed:
         lo,hi,places=parsed
-        integer=lo if n==1 else hi if n==2 else lo+((n*7919)%(hi-lo+1))
+        integer=lo if n==1 else hi if n==2 else lo+((n*7919+salt*104729)%(hi-lo+1))
         return integer if not places else integer/(10**places)
     if kind in {"date","datetime"}:
         lo,hi=parsed or (date(2000,1,1),date(2009,12,31))
