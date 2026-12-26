@@ -18,7 +18,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import range_boundaries
 from .audit import TextAudit
 from .generators import EXTRA_KINDS, parameters, varied
-from .inference import classify, simple_format
+from .inference import classify, simple_format, written
 from .layout import find_tables, header_doubt, header_text, overlap as _overlap, header_depth as _header_depth
 from .styles import SafeStyle, capture, apply, apply_like, height
 from .formula import template,translate
@@ -394,9 +394,11 @@ def analyze(wb, selections=None, header_depths=None, *, auto=False, notices=()):
                     kind, options = classify(label, vals, shape)
                     kept_formula = template(vals,set(range(l,r+1))-hidden,c)
                     if kept_formula: kind, options = "number", ()
+                    typed = None if kept_formula else written(label, vals)
                     pattern = shape if "id" in (kind,*options) else ""
                     fmt = next((_safe_format(x.number_format) for x in vals if x.value is not None),"General")
-                    numeric_id="id" in (kind,*options) and bool(data) and all(type(v) in (int,float) and 0<=v<10**12 and int(v)==v for v in data)
+                    if typed and typed[0]==kind: fmt=typed[1]
+                    numeric_id="id" in (kind,*options) and bool(data) and all(type(v) in (int,float) and 0<=v<10**15 and int(v)==v for v in data)
                     if numeric_id:
                         digits=len(fmt) if re.fullmatch(r"0{2,12}",fmt) else max(len(str(int(v))) for v in data)
                         pattern="D"*max(1,digits)
@@ -427,7 +429,7 @@ def analyze(wb, selections=None, header_depths=None, *, auto=False, notices=()):
                                         bool(sample.font.bold) if sample else False,align(sample),count,numeric_id,bool(list_count),
                                         tuple(x.value for x in vals) if safe else (),
                                         safe,capture(h,True),capture(sample),kept_formula,options,
-                                        frozenset(int(v) for v in data if type(v) in (int,float) and 0<=v<10**12 and int(v)==v)))
+                                        frozenset(int(v) for v in data if type(v) in (int,float) and 0<=v<10**15 and int(v)==v)))
                     if label:
                         approved_header_positions.add((h.row,h.column))
                         headings.update(_tokens(label))
@@ -455,7 +457,7 @@ def analyze(wb, selections=None, header_depths=None, *, auto=False, notices=()):
                     if _decision_marker(c.value) or (c.comment and _decision_marker(c.comment.text)):notices.add("decision_block")
                     if (c.row,c.column) not in approved_header_positions:
                         sensitive.update(_tokens(c.value))
-                        if type(c.value) in (int,float) and 0<=c.value<10**12 and int(c.value)==c.value:
+                        if type(c.value) in (int,float) and 0<=c.value<10**15 and int(c.value)==c.value:
                             numeric_source.add(int(c.value))
                     if c.data_type=="f":notices.add("formulas")
                     if c.comment:
@@ -574,6 +576,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
     specs={}
     own_numbers={}
     id_fields={}
+    plain_numbers=set()
     for r in project.regions:
         for f in r.fields:
             rule=rules.get((r.key,f.column),Rule(f.kind,f.pattern))
@@ -585,6 +588,8 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
             prev=specs.get(key)
             if prev and prev[:2]!=(pat,storage):raise ForgeError("Inconsistent linked ID pattern or storage type")
             specs[key]=(pat,storage,max(count,prev[2] if prev else 0))
+            # Numbers shown without leading zeros start where they have as many digits as the pattern.
+            if storage and not re.fullmatch(r"0{2,12}",f.fmt):plain_numbers.add(key)
             own_numbers[key]=own_numbers.get(key,frozenset())|f.own_numbers
             id_fields.setdefault(key,(r.key,f.column))
     offsets={}
@@ -595,9 +600,10 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
         # Bound work; prefer the first contiguous sequence not containing observed IDs.
         # Short numeric IDs share their range with scores and years. If avoiding every number in the
         # workbook is impossible, still never emit a number from the ID column itself.
-        for numbers in ((project.numeric_source,own_numbers[key]) if storage else (set(),)):
+        starts=(10**(len(pat)-1)+1,1) if key in plain_numbers and len(pat)>1 else (1,)
+        for numbers,start in ((x,y) for x in ((project.numeric_source,own_numbers[key]) if storage else (set(),)) for y in starts):
             run=0
-            for n in range(1,10001+count):
+            for n in range(start,start+10000+count):
                 try: value=pattern_value(pat,n)
                 except ForgeError:break
                 forbidden=int(value) in numbers if storage else audit.matches(_normal(value))

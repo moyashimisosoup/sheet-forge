@@ -30,7 +30,7 @@ class SchemaImportTests(unittest.TestCase):
             self.assertEqual(s["B4"].value,"点数")
             self.assertEqual(s["B5"].value,-1.25)
             self.assertEqual(s["D5"].value,"=SUM(B5,C5)")
-            self.assertEqual(s["E5"].value,0)
+            self.assertEqual(s["E5"].value,1000)
             self.assertIn("B3:C3",str(s.merged_cells))
             self.assertEqual(s.column_dimensions["B"].width,18)
             self.assertEqual(s.row_dimensions[4].height,20)

@@ -17,6 +17,7 @@ from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.utils import get_column_letter
 from .core import ForgeError, MAX_ARCHIVE, MAX_CELLS, MAX_COLS, MAX_ROWS
+from .inference import displayed
 from .studio import analyze
 
 SS = "{urn:schemas-microsoft-com:office:spreadsheet}"
@@ -42,43 +43,13 @@ class Cell:
 
 
 # --- plain text -------------------------------------------------------------------------
-def _date(text):
-    m = re.fullmatch(r"([0-9]{4})[/\-.年]([0-9]{1,2})[/\-.月]([0-9]{1,2})日?(?:[ T]+([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?)?", text)
-    if not m:
-        return None
-    try:
-        day = date(int(m[1]), int(m[2]), int(m[3]))
-        if m[4] is None:
-            return Cell(day, "yyyy/mm/dd")
-        return Cell(datetime.combine(day, time(int(m[4]), int(m[5]), int(m[6] or 0))), "yyyy-mm-dd hh:mm")
-    except ValueError:
-        return None
-
-
 def read_value(text):
     """Recover the type a displayed cell most likely had. Leading zeros always stay text."""
     s = text.strip()
     if not s:
         return None
-    if re.fullmatch(r"-?(?:0|[1-9][0-9]{0,14})", s):
-        return Cell(int(s))
-    if re.fullmatch(r"-?(?:0|[1-9][0-9]{0,11})\.[0-9]{1,8}", s):
-        places = min(3, len(s.split(".")[1]))
-        return Cell(float(s), "0." + "0" * places)
-    if re.fullmatch(r"[¥\\￥$]?-?[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?", s) or re.fullmatch(r"[¥\\￥]-?[0-9]+", s):
-        number = float(re.sub(r"[^0-9.\-]", "", s))
-        return Cell(int(number) if number.is_integer() else number, "#,##0.00" if "." in s else "#,##0")
-    if re.fullmatch(r"-?[0-9]{1,6}(?:\.[0-9]{1,4})?%", s):
-        return Cell(float(s[:-1]) / 100, "0.00%" if "." in s else "0%")
-    if s in ("TRUE", "FALSE"):
-        return Cell(s == "TRUE")
-    found = _date(s)
-    if found:
-        return found
-    m = re.fullmatch(r"([01]?[0-9]|2[0-3]):([0-5][0-9])(?::([0-5][0-9]))?", s)
-    if m:
-        return Cell(time(int(m[1]), int(m[2]), int(m[3] or 0)), "hh:mm")
-    return Cell(text)
+    found = displayed(s)
+    return Cell(*found) if found else Cell(text)
 
 
 def grid_from_text(text):

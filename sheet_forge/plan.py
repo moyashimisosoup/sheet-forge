@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from .core import ForgeError
 from .formula import validate
+from .inference import heading_range
 from .privacy import build_protected, risky_heading, standard_rules, ensure_exportable
 from .studio import Rule, build
 
@@ -31,17 +32,11 @@ def short(label, limit=28):
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
-# Plausible sizes by heading alone; the numbers in the source are never consulted.
-RANGES = ((("年齢", "年令"), "18,79,0"), (("満足度", "評価", "5段階"), "1,5,0"), (("点", "国語", "数学", "英語", "理科", "社会", "スコア"), "0,100,0"),
-          (("金額", "料金", "売上", "費用", "会費", "請求", "給与", "予算"), "1000,98000,0"), (("単価", "価格", "定価"), "100,9800,0"),
-          (("数量", "個数", "人数", "件数", "回数", "枚数", "冊数", "在庫"), "1,60,0"), (("身長",), "145,190,0"), (("体重",), "40,95,0"), (("年度", "西暦"), "2015,2025,0"))
-
-
 def number_range(f):
-    """Only for whole-number formats: a range would replace decimals or percentages."""
-    if f.fmt not in ("General", "0", "#,##0"):
-        return ""
-    return next((value for words, value in RANGES if any(w in f.label for w in words)), "")
+    """From the heading, in the decimals of the column's own format. Percentages have no range."""
+    places = {"General": 0, "0": 0, "#,##0": 0, "0.0": 1, "0.00": 2, "#,##0.00": 2}.get(f.fmt)
+    found = heading_range(f.label) if places is not None else ""
+    return found[:-1] + str(places) if found else ""
 
 
 def rule_for(f, kind, shown, **options):
