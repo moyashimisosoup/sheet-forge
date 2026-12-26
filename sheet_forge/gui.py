@@ -24,7 +24,7 @@ from .schema_import import load_schema
 from .studio import load_project
 from .theme import ACCENT, ACCENT_LINE, ACCENT_SOFT, CARD, LINE, Theme
 from .update_actions import UpdateActions
-from .version import VERSION
+from .version import TRUSTED_SIGNER_SHA256, VERSION
 
 PREVIEW_ROWS = 30
 MENU_KINDS = ("name", "kana", "email", "phone", "address", "postal", "id", "serial", "category", "number", "date", "datetime", "time", "bool", "text", "blank")
@@ -63,7 +63,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         self.status = tk.StringVar()
         foot = ttk.Frame(root, padding=pad(20, 0, 20, 10))
         foot.pack(side="bottom", fill="x")
-        self.wrapping(ttk.Label(foot, textvariable=self.status, style="Hint.TLabel"), 20).pack(anchor="w")
+        self.wrapping(ttk.Label(foot, textvariable=self.status), 20).pack(anchor="w")
         self.workspace = ttk.Frame(root, padding=pad(20, 6, 20, 6))
         self.workspace.pack(fill="both", expand=True)
         self.pages = [ttk.Frame(self.workspace) for _ in range(3)]
@@ -108,10 +108,13 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         menu.add_checkbutton(label="起動中に新しい版を自動で確認する", variable=self.online_check, command=self.change_online)
         menu.add_command(label="配布ページを開く", command=self.open_evaluation_page)
         local = tk.Menu(menu, tearoff=False)
-        local.add_command(label="更新フォルダーを開く", command=self.open_updates)
+        local.add_command(label="ダウンロードした更新の保存先を開く", command=self.open_updates)
         local.add_command(label="更新フォルダーを確認する", command=self.check_update)
         local.add_checkbutton(label="更新フォルダーを自動で確認する", variable=self.auto_check, command=self.change_auto)
-        menu.add_cascade(label="手元のファイルで更新する", menu=local)
+        if TRUSTED_SIGNER_SHA256:
+            menu.add_cascade(label="手元のファイルで更新する", menu=local)
+        else:  # Without a trusted signer a local file can never be applied from here.
+            menu.add_command(label="ダウンロードした更新の保存先を開く", command=self.open_updates)
         menu.add_separator()
         self.licenses = Path(sys.executable).parent / "THIRD_PARTY_NOTICES.txt"
         if getattr(sys, "frozen", False) and self.licenses.is_file():
@@ -139,7 +142,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         px, pad = self.theme.px, self.theme.pad
         top = ttk.Frame(page)
         top.pack(fill="x")
-        side = ttk.Frame(top)
+        side = self.choices = ttk.Frame(top)
         side.pack(side="right", anchor="n")
         ttk.Label(side, text="行数").pack(side="left", padx=pad(0, 6))
         self.rows = tk.StringVar(value="10")
@@ -149,20 +152,23 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
             self.rows_box.bind(event, self.rows_changed)
         self.detail_btn = ttk.Button(side, text="細かい設定", command=self.open_detail)
         self.detail_btn.pack(side="left", padx=pad(12, 0))
-        words = ttk.Frame(top)
+        words = self.words = ttk.Frame(top)
         words.pack(side="left", fill="x", expand=True, padx=pad(0, 16))
         self.headline, self.summary = tk.StringVar(), tk.StringVar()
         ttk.Label(words, textvariable=self.headline, style="Title.TLabel").pack(anchor="w")
         self.wrapping(ttk.Label(words, textvariable=self.summary, style="Hint.TLabel")).pack(anchor="w", pady=pad(2, 0))
-        foot = ttk.Frame(page)
+        foot = self.foot = ttk.Frame(page)
         foot.pack(side="bottom", fill="x", pady=pad(10, 0))
-        self.save_btn = ttk.Button(foot, text="Excelファイルで保存", style="Primary.TButton", command=self.save)
+        outputs = self.outputs = ttk.Frame(foot)
+        outputs.pack(side="right")
+        self.save_btn = ttk.Button(outputs, text="Excelファイルで保存", style="Primary.TButton", command=self.save)
         self.save_btn.pack(side="right")
-        self.copy_btn = ttk.Button(foot, text="コピー", command=self.copy)
+        self.copy_btn = ttk.Button(outputs, text="コピー", command=self.copy)
         self.copy_btn.pack(side="right", padx=px(8))
-        self.schema_btn = ttk.Button(foot, text="構造JSONを保存", style="Quiet.TButton", command=self.save_schema)
+        self.schema_btn = ttk.Button(outputs, text="構造JSONを保存", style="Quiet.TButton", command=self.save_schema)
         self.schema_btn.pack(side="right")
-        ttk.Button(foot, text="別の表で作る", command=self.restart).pack(side="left")
+        self.restart_btn = ttk.Button(foot, text="別の表で作る", command=self.restart)
+        self.restart_btn.pack(side="left")
         self.folder_btn = ttk.Button(foot, text="保存先を開く", style="Quiet.TButton", command=self.open_folder)
         self.question_area = ttk.Frame(page)
         self.question_area.pack(fill="x", pady=pad(8, 0))
@@ -178,6 +184,8 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         self.grid_area.pack(fill="both", expand=True, pady=pad(10, 0))
         self.output_table.tag_configure("kinds", background=ACCENT_SOFT, foreground=ACCENT)
         self.output_table.bind("<Button-1>", self.column_click)
+        for key in ("<Return>", "<space>", "<App>") if self.root.tk.call("tk", "windowingsystem") == "win32" else ("<Return>", "<space>"):
+            self.output_table.bind(key, self.columns_key)
         self.output_table.bind("<Motion>", lambda e: self.output_table.configure(cursor="hand2" if self.column_at(e) else ""))
 
     def show_page(self, i):
@@ -194,13 +202,13 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
             self.update_btn.pack(side="right", padx=self.theme.pad(0, 4))
         else:
             self.update_btn.pack_forget()
-        (self.paste_btn, self.back_btn, self.save_btn)[i].focus_set()
+        (self.paste_btn, self.back_btn, self.restart_btn if blocked else self.save_btn)[i].focus_set()
 
     # --- input -----------------------------------------------------------------------
     def forget(self):
         """Drop everything read from the source."""
         self.path = self.project = self.active = self.grid = self.saved = None
-        self.candidate = self.report = None
+        self.candidate = self.report = self.asked = None
         self.rules, self.used, self.region_rows, self.approved_sheets, self.answered = {}, {}, {}, set(), set()
         self.notes, self.result_notes, self.previews, self.columns, self.headings, self.shown_rows = [], [], [], [], True, "10"
 
@@ -396,6 +404,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         self.detail_btn.configure(state="disabled" if blocked else "normal")
         self.rows_box.configure(state="disabled" if blocked or self.mode.get() == "機密構造保護" else "normal")
         self.chooser.pack_forget()
+        self.show_blocked(blocked)
         if not ready:
             self.previews = []
             self.output_choice.configure(values=())
@@ -409,10 +418,32 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         self.output_choice.configure(values=[region_name(r) for r in self.project.regions])
         if self.output_choice.current() not in range(len(self.previews)):
             self.output_choice.current(0)
+        question = self.question()
+        if question and question.key != self.asked:  # Show the table in question once; the user may look elsewhere.
+            keys = [r.key for r in self.project.regions]
+            if question.place and question.place[0] in keys:
+                self.output_choice.current(keys.index(question.place[0]))
+        self.asked = question.key if question else None
         if len(self.previews) > 1:
             self.chooser.pack(fill="x", pady=self.theme.pad(10, 0), before=self.grid_area)
         self.render_question()
         self.render_output()
+
+    def show_blocked(self, blocked):
+        """Nothing can be made from this table: leave the reason and the way out, not dead controls."""
+        parts = (self.choices, self.outputs, self.note_label, self.grid_area)
+        for part in parts:
+            part.pack_forget()
+        self.restart_btn.configure(style="Primary.TButton" if blocked else "TButton")
+        self.foot.pack_configure(side="top" if blocked else "bottom", pady=self.theme.pad(16 if blocked else 10, 0))
+        if not blocked:
+            self.choices.pack(side="right", anchor="n", before=self.words)
+            self.outputs.pack(side="right", before=self.restart_btn)
+            self.note_label.pack(side="bottom", anchor="w", pady=self.theme.pad(4, 0))
+            self.grid_area.pack(fill="both", expand=True, pady=self.theme.pad(10, 0))
+
+    def question(self):
+        return next(iter(questions(self.project, self.answered)), None) if self.project and self.mode.get() != "機密構造保護" else None
 
     def summarize(self):
         kinds = [f["kind"] for _, r, _ in self.previews for f in r["fields"]]
@@ -486,23 +517,41 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         protected = self.mode.get() == "機密構造保護"
         kept = [f for f in source.fields if self.used.get((source.key, f.column)) is None or self.used[(source.key, f.column)].kind != "remove"]
         self.columns = [None if protected else f for f in kept]
+        question = self.question()
+        asked = question.place[1] if question and len(question.place) > 1 and question.place[0] == source.key else None
         keys = [f"c{n}" for n in range(len(region["fields"]))]
+        # The guess that the question is about carries a question mark.
+        names = [kind_name(f["kind"], f["generator_parameters"]) + ("" if protected else " ▾" if x.column != asked else "？ ▾") for f, x in zip(region["fields"], kept)]
         view.configure(columns=keys)
         measure = tkfont.nametofont("TkDefaultFont").measure
         for n, (key, f) in enumerate(zip(keys, region["fields"])):
             label = " ".join(f["label"].split()) if self.headings else f"{n + 1}列目"
             if label.startswith("Field_"):
                 label = "（項目名を隠しています）"
-            texts = [label, kind_name(f["kind"], f["generator_parameters"]) + " ▾"] + [row[n] for row in rows[:12]]
+            texts = [label, names[n]] + [row[n] for row in rows[:12]]
             side = "e" if f["kind"] in ("number", "derived") else "w"
             view.heading(key, text=label, anchor=side)
-            width = max(px(90), min(px(240), max(map(measure, texts)) + px(26)))
+            width = max(px(90), min(px(240), max(map(measure, texts)) + px(30)))
             view.column(key, width=width, minwidth=width, stretch=True, anchor=side)
-        view.insert("", "end", tags=("kinds",), values=[kind_name(f["kind"], f["generator_parameters"]) + ("" if protected else " ▾") for f in region["fields"]])
+        view.insert("", "end", tags=("kinds",), values=names)
         for row in rows:
             view.insert("", "end", values=row)
+        place = next((n for n, x in enumerate(kept) if x.column == asked), None) if asked else None
+        view.xview_moveto(0)
+        if place is not None:
+            view.after_idle(lambda: self.reveal(keys, place))
         note = f"全{region['rows']}行のうち、はじめの{len(rows)}行を表示しています。" if region["rows"] > len(rows) else f"全{region['rows']}行です。"
         self.preview_note.set(note + ("" if protected else "列を直したいときは、項目名か、その下の種類をクリックしてください。"))
+
+    def reveal(self, keys, n):
+        """Scroll sideways only as far as the column in question needs."""
+        view = self.output_table
+        if not view.winfo_ismapped() or tuple(view.cget("columns")) != tuple(keys):
+            return
+        widths = [view.column(k, "width") for k in keys]
+        right = sum(widths[:n + 1])
+        if right > view.winfo_width():
+            view.xview_moveto((right - view.winfo_width() + self.theme.px(12)) / sum(widths))
 
     # --- column menu -----------------------------------------------------------------
     def column_at(self, event):
@@ -522,9 +571,27 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
             finally:
                 menu.grab_release()
 
-    def column_menu(self, r, f):
-        rule = self.rule_of(r, f)
+    def columns_menu(self):
+        """The same choices without a mouse: first the column, then what goes into it."""
+        r = self.project.regions[self.output_choice.current()]
         menu = tk.Menu(self.root, tearoff=False)
+        for n, f in enumerate(self.columns, 1):
+            menu.add_cascade(label=f"{n}　{short(f.label) if f.label else '項目名なし'}", menu=self.column_menu(r, f, menu))
+        return menu
+
+    def columns_key(self, event=None):
+        if self.working or not self.project or not any(self.columns):
+            return "break"
+        menu, view = self.columns_menu(), self.output_table
+        try:
+            menu.tk_popup(view.winfo_rootx() + self.theme.px(8), view.winfo_rooty() + self.theme.px(8))
+        finally:
+            menu.grab_release()
+        return "break"
+
+    def column_menu(self, r, f, parent=None):
+        rule = self.rule_of(r, f)
+        menu = tk.Menu(parent or self.root, tearoff=False)
         menu.add_command(label="この列に入れるデータ", state="disabled")
         chosen = tk.StringVar(menu, rule.kind)
         menu.chosen = chosen

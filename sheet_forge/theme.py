@@ -67,8 +67,9 @@ class Theme:
         style.configure("TMenubutton", background=BG, width=0, padding=self.pad(8, 5), arrowsize=px(5), relief="flat", bordercolor=BG)
         style.map("TMenubutton", background=[("active", "#E4EBF2")])
         style.configure("Treeview", rowheight=self.base.metrics("linespace") + px(11), background=CARD, fieldbackground=CARD, bordercolor=LINE, lightcolor=LINE, borderwidth=0)
-        style.map("Treeview", background=[("selected", "#D6E6F6")], foreground=[("selected", INK)])
-        style.configure("Treeview.Heading", font=self.base, background="#EDF1F5", foreground=INK, relief="flat", padding=self.pad(4, 6), bordercolor=LINE, lightcolor="#EDF1F5", darkcolor=LINE)
+        style.configure("Treeview.Cell", padding=self.pad(8, 0))
+        style.map("Treeview", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", ACCENT)], background=[("selected", "#D6E6F6")], foreground=[("selected", INK)])
+        style.configure("Treeview.Heading", font=self.base, background="#EDF1F5", foreground=INK, relief="flat", padding=self.pad(8, 6), bordercolor=LINE, lightcolor="#EDF1F5", darkcolor=LINE)
         style.map("Treeview.Heading", background=[("active", "#DDE6EF")])
         for name in ("Vertical.TScrollbar", "Horizontal.TScrollbar"):
             style.configure(name, background="#C6CFD8", troughcolor="#EDF1F5", bordercolor="#EDF1F5", lightcolor="#C6CFD8", darkcolor="#C6CFD8", arrowcolor=SUB, gripcount=0, arrowsize=px(12), width=px(13))

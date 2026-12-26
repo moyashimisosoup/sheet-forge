@@ -55,7 +55,7 @@ class DetailSettings:
         ttk.Button(buttons, text="行数・配置・書式…", command=self.toggle_layout).pack(fill="x", pady=pad(6, 0))
         self.notice_count = tk.StringVar(value="元の表の情報")
         ttk.Button(buttons, textvariable=self.notice_count, command=self.show_notices).pack(fill="x", pady=pad(6, 0))
-        self.sheets = tk.Listbox(left, exportselection=False, height=4, width=24, font="TkDefaultFont", relief="flat", activestyle="none",
+        self.sheets = tk.Listbox(left, exportselection=False, height=4, width=24, font="TkDefaultFont", relief="flat", borderwidth=px(7), activestyle="none",
                                  selectbackground="#D6E6F6", selectforeground="#1F2933", highlightthickness=px(1), highlightbackground="#D5DCE3")
         self.sheets.pack(fill="both", expand=True, pady=pad(4, 0))
         self.sheets.bind("<<ListboxSelect>>", self.choose_sheet)

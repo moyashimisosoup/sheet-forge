@@ -11,11 +11,10 @@ import re
 import subprocess
 import tempfile
 import hashlib
-import shutil
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from .update import UpdateError, version_tuple, LIMIT, _safe_local, inbox, high_water
+from .update import UpdateError, version_tuple, LIMIT, _safe_local, inbox, high_water, require_space
 from .version import VERSION, CHANNEL
 
 REPO = "moyashimisosoup/sheet-forge"
@@ -133,8 +132,7 @@ def download(candidate):
     if dest.exists():
         verify_file(dest,candidate)
         return dest
-    if shutil.disk_usage(folder).free < candidate.size*3+32*1024*1024:
-        raise UpdateError("Insufficient disk space")
+    require_space(folder,candidate.size)
     with tempfile.TemporaryDirectory(prefix="download-",dir=folder) as temp:
         temp=Path(temp)
         _run(["release","download",candidate.tag,"--repo",REPO,"--pattern",candidate.name,"--dir",str(temp)],temp,timeout=180)

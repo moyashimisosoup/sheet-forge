@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 from urllib.parse import quote
 from . import private_feed
-from .update import UpdateError, high_water, version_tuple, LIMIT, inbox, _safe_local
+from .update import UpdateError, high_water, version_tuple, LIMIT, inbox, _safe_local, require_space
 
 REPO=private_feed.REPO
 BRANCH="feature/m1-m2-synthetic-core"
@@ -120,7 +120,7 @@ def download(candidate):
     """Explicitly requested retrieval of verified unsigned Setup, for manual use only."""
     if not isinstance(candidate,Evaluation) or check()!=candidate:raise UpdateError("Evaluation changed")
     root=inbox()
-    if shutil.disk_usage(root).free < LIMIT*2:raise UpdateError("Insufficient disk space")
+    require_space(root,candidate.size)
     name=f"SheetForge-Setup-{candidate.version}.exe"
     # Unique directory avoids overwriting a previously downloaded candidate.
     final=Path(tempfile.mkdtemp(prefix="evaluation-",dir=root))

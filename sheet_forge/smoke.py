@@ -101,6 +101,9 @@ def paste_flow(app):
         check(formulas and "=C2*D2" in text and CANARY not in text + fragment and text.startswith("会員番号\t"), "copy content")
         r, f = app.project.regions[0], app.project.regions[0].fields[1]
         app.column_menu(r, f).destroy()
+        menu = app.columns_menu()
+        check(menu.index("end") == len(app.columns) - 1, "columns by keyboard")
+        menu.destroy()
         app.set_kind(r, f, "remove")
         check("氏名" not in cells(app), "column removed")
         app.rows.set("30")
