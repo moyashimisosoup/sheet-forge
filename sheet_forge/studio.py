@@ -19,6 +19,7 @@ from openpyxl.utils.cell import range_boundaries
 from .audit import TextAudit
 from .generators import EXTRA_KINDS, parameters, varied
 from .inference import classify, simple_format, whose, written
+from .relations import compute, relations
 from .layout import find_tables, header_doubt, header_text, overlap as _overlap, header_depth as _header_depth
 from .styles import SafeStyle, capture, apply, apply_like, height
 from .formula import template,translate
@@ -101,6 +102,7 @@ NUMBER_FORMATS={"General","0","0.0","0.00","0.000","#,##0","#,##0.00","0%","0.0%
 DATE_FORMATS={"yyyy-mm-dd","yyyy/mm/dd","m/d","mm/dd"}
 def output_format(kind,fmt,params,numeric_id):
     if kind=="serial":return fmt if fmt in {"General","0"} or re.fullmatch(r"0{2,12}",fmt) else "General"
+    if kind=="derived":return fmt if fmt in NUMBER_FORMATS and not fmt.endswith("%") else "General"
     if kind=="number":
         if params:
             if fmt==("#,##0" if not params[2] else "#,##0."+"0"*params[2]) and fmt in NUMBER_FORMATS:return fmt
@@ -139,6 +141,7 @@ class Field:
     # Local evidence for the UI and the ID generator. Never exported.
     options: tuple = ()
     own_numbers: frozenset = field(default=frozenset(),repr=False)
+    derived: str = ""  # "sum,B,C" when the column follows from others
 
 @dataclass(frozen=True)
 class Region:
@@ -451,6 +454,10 @@ def analyze(wb, selections=None, header_depths=None, *, auto=False, notices=()):
                         approved_header_positions.add((h.row,h.column))
                         headings.update(_tokens(label))
                 if fields:
+                    body=[j for j in range(leaf+1,b+1) if not (ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden)]
+                    follows=relations([(f.column,f.label,[ws.cell(j,f.column).value for j in body]) for f in fields
+                                       if f.kind=="number" and not f.options and not f.formula_template and not f.fmt.endswith("%")])
+                    fields=[replace(f,derived=follows.get(f.column,"")) for f in fields]
                     # A heading that also occurs in its own table body may be a misread data row: keep blocking it.
                     # The same words elsewhere (another sheet, a caption, a summary) reveal nothing new.
                     own=TextAudit(body_text)
@@ -569,8 +576,13 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
             if rule.kind=="sum":
                 for operand in parsed_rules[(r.key,f.column)]:
                     other=next((x for x in r.fields if x.column==operand),None)
-                    if operand==f.column or other is None or rules.get((r.key,operand),Rule(other.kind,other.pattern)).kind!="number":
+                    if operand==f.column or other is None or rules.get((r.key,operand),Rule(other.kind,other.pattern)).kind not in {"number","derived"}:
                         raise ForgeError("Sum requires numeric generated columns in the same table")
+            if rule.kind=="derived":
+                for operand in parsed_rules[(r.key,f.column)][1:]:
+                    other=next((x for x in r.fields if x.column==operand),None)
+                    if operand==f.column or other is None or rules.get((r.key,operand),Rule(other.kind,other.pattern)).kind not in {"number","derived"}:
+                        raise ForgeError("Computed column requires numeric generated columns in the same table")
             if rule.kind=="retain" and (not rule.approved_retention or not f.retention_safe or counts[r.key]!=r.visible_rows or len(f.retained_values)!=counts[r.key] or rule.blank_every or rule.link):
                 raise ForgeError("Retention requires explicit approval, safe literal values and matching original row count")
             if rule.approved_retention and rule.kind!="retain":raise ForgeError("Unexpected retention approval")
@@ -666,6 +678,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
             kept = 0
             repeats=column_groups([(f.column,rules.get((r.key,f.column),Rule(f.kind,f.pattern)),f.label) for f in r.fields])
             mapping={}
+            waiting={}
             labels={}
             output_fields=[]
             for f in r.fields:
@@ -706,8 +719,9 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                 if rule.kind=="retain":retained_columns+=1
                 params=parsed_rules[(r.key,f.column)]
                 fmt=output_format(rule.kind,f.fmt,params,f.numeric_id and set(rule.pattern or "UUUU-DDDDDD")=={"D"})
-                output_fields.append({"column":outcol,"label":label,"header_row":label_row,"kind":rule.kind,"number_format":fmt,"generator_parameters":([str(x) for x in params] if rule.kind in {"date","datetime"} else [mapping[x] for x in params] if rule.kind=="sum" else list(params)),"id_pattern":(rule.pattern or "UUUU-DDDDDD") if rule.kind=="id" else None,"category_count":(rule.category_count or f.category_count) if rule.kind=="category" else None,"link_role":rule.link_role,"link_group":list(groups).index(rule.link)+1 if rule.link else None,"blank_every":rule.blank_every})
+                output_fields.append({"column":outcol,"label":label,"header_row":label_row,"kind":rule.kind,"number_format":fmt,"generator_parameters":([str(x) for x in params] if rule.kind in {"date","datetime"} else [mapping[x] for x in params] if rule.kind=="sum" else [params[0],*(mapping[x] for x in params[1:])] if rule.kind=="derived" else list(params)),"id_pattern":(rule.pattern or "UUUU-DDDDDD") if rule.kind=="id" else None,"category_count":(rule.category_count or f.category_count) if rule.kind=="category" else None,"link_role":rule.link_role,"link_group":list(groups).index(rule.link)+1 if rule.link else None,"blank_every":rule.blank_every})
                 output_fields[-1].update({"width":f.width,"numeric_id":bool(rule.kind=="id" and f.numeric_id and set(rule.pattern or "UUUU-DDDDDD")=={"D"}),"header_style":asdict(capture(cell,True)),"data_style":asdict(f.data_style if preserve_palette else replace(f.data_style,foreground="000000",background=None))})
+                if rule.kind=="derived":waiting[f.column]=(outcol,params,fmt,rule.blank_every)
                 styled=None
                 def finish(cell):
                     nonlocal styled
@@ -718,7 +732,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                     else:apply_like(cell,styled)
                 for n in range(1,counts[r.key]+1):
                     ordinal_n=n+rule.offset
-                    if rule.kind=="blank" or (rule.blank_every and n%rule.blank_every==0):
+                    if rule.kind in {"blank","derived"} or (rule.blank_every and n%rule.blank_every==0):
                         finish(ws.cell(header_row+n,outcol))
                         continue
                     pat=rule.pattern or "UUUU-DDDDDD"
@@ -735,7 +749,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                     elif rule.kind=="formula":
                         row=header_row+n
                         source_row,expr=f.formula_template
-                        numeric={x.column for x in r.fields if rules.get((r.key,x.column),Rule(x.kind,x.pattern)).kind=="number"}
+                        numeric={x.column for x in r.fields if rules.get((r.key,x.column),Rule(x.kind,x.pattern)).kind in {"number","derived"}}
                         try:value=translate(expr,source_row,row,mapping,lambda c:c in numeric and c!=f.column)
                         except (ValueError,TypeError,OverflowError):raise ForgeError("Formula requires same-row generated numeric operands") from None
                         finish(ws.cell(row,outcol,value))
@@ -766,6 +780,16 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                         dv.add(f"{get_column_letter(outcol)}{header_row+1}:{get_column_letter(outcol)}{header_row+counts[r.key]}")
                         output_fields[-1]["dropdown"]=True
                     else: output_fields[-1]["dropdown"]=False
+            # Totals come last, each after the columns it is computed from.
+            while waiting:
+                ready=[c for c,(_,params,*_) in waiting.items() if not set(params[1:])&set(waiting)]
+                if not ready:raise ForgeError("Computed columns depend on each other")
+                for column in ready:
+                    place,params,fmt,blank=waiting.pop(column)
+                    places=None if fmt=="General" else len(fmt.partition(".")[2])
+                    for n in range(1,counts[r.key]+1):
+                        if not (blank and n%blank==0):
+                            ws.cell(header_row+n,place).value=compute(params[0],[ws.cell(header_row+n,mapping[c]).value for c in params[1:]],places)
             if not kept:
                 raise ForgeError("All columns removed")
             # Upper headings are newly generated, never copied. Recreate safe merges.

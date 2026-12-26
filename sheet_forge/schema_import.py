@@ -7,7 +7,7 @@ from pathlib import Path
 from openpyxl.utils import get_column_letter
 from .core import ForgeError, MAX_ROWS, MAX_COLS, MAX_CELLS, MAX_SHEETS, MAX_LABEL, SAFE_FORMATS, KINDS
 from .studio import Project, Region, Field, Rule, PATTERN, _heading_notices, _tokens, _overlap
-from .generators import EXTRA_KINDS, parameters
+from .generators import DERIVED, EXTRA_KINDS, parameters
 from .styles import SafeStyle, PALETTE, BORDERS
 
 MAX_JSON=4*1024*1024
@@ -52,9 +52,9 @@ def style(value,header=False):
     return SafeStyle(**{**value,"borders":tuple(b)})
 
 def generator(kind,p):
-    require(isinstance(p,list) and len(p)<=8)
+    require(isinstance(p,list) and len(p)<=(25 if kind=="derived" else 8))
     if not p:
-        require(kind!="sum")
+        require(kind not in ("sum","derived"))
         return ""
     if kind=="number":
         require(len(p)==3)
@@ -63,7 +63,7 @@ def generator(kind,p):
         hi=integer(p[1],lo,9999999999999)
         raw=",".join((format(Decimal(lo).scaleb(-places),"f"),format(Decimal(hi).scaleb(-places),"f"),str(places)))
     elif kind in ("date","datetime"):
-        require(len(p)==2 and all(isinstance(x,str) and len(x)==10 for x in p))
+        require((len(p)==2 or kind=="datetime" and len(p)==4) and all(isinstance(x,str) and len(x)==(10 if i<2 else 5) for i,x in enumerate(p)))
         raw=",".join(p)
     elif kind=="time":
         require(len(p)==2 and all(isinstance(x,str) and len(x)==5 for x in p))
@@ -71,6 +71,12 @@ def generator(kind,p):
     elif kind in ("name","kana"):
         require(p in (["family"],["given"]))
         raw=p[0]
+    elif kind=="address":
+        require(len(p)==1 and isinstance(p[0],str))
+        raw=p[0]
+    elif kind=="derived":
+        require(isinstance(p[0],str) and p[0] in DERIVED)
+        raw=",".join([p[0],*(get_column_letter(integer(x,1,MAX_COLS)) for x in p[1:])])
     elif kind=="sum":
         raw=",".join(get_column_letter(integer(x,1,MAX_COLS)) for x in p)
     else:raise ForgeError("Unexpected generator parameters")
@@ -157,7 +163,7 @@ def _decode(data):
                 width=integer(x.get("width",15),8,40)
                 hs=style(x.get("header_style"),True);ds=style(x.get("data_style"))
                 has_styles=has_styles or "header_style" in x or "data_style" in x
-                fields.append(Field(col,kind,fmt,pat or "",width,label,category_count=cat or 3,numeric_id=numeric,header_style=hs,data_style=ds))
+                fields.append(Field(col,kind,fmt,pat or "",width,label,category_count=cat or 3,numeric_id=numeric,header_style=hs,data_style=ds,derived=p if kind=="derived" else ""))
                 rules[(rid,col)]=Rule(kind,pat or "",True,f"group-{group}" if group is not None else "",cat or 0,role,blank,parameters=p)
             heights=r.get("header_heights",[15]*depth);require(isinstance(heights,list) and len(heights)==depth)
             heights=tuple(integer(x,12,72) for x in heights)
