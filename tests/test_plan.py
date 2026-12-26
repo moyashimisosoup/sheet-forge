@@ -5,9 +5,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from openpyxl import load_workbook
+from openpyxl.comments import Comment
+from sheet_forge.core import ForgeError
+from sheet_forge.messages import blocked_reason
 from sheet_forge import paste
 from sheet_forge.plan import answer, default_rules, finish, questions
 from sheet_forge.schema_import import load_schema
+from sheet_forge.studio import load_project
+from tests import helpers as h
 
 
 def project(*rows):
@@ -39,6 +44,30 @@ class NumberTests(unittest.TestCase):
         raw2, *_ = finish(again.project, None, again.rules, again.sheets)
         first, second = (list(load_workbook(io.BytesIO(x)).active.values) for x in (raw, raw2))
         self.assertEqual(first, second)
+
+
+class BlockedTests(unittest.TestCase):
+    def test_places_are_named_on_screen_and_never_exported(self):
+        def fill(w):
+            s = w.active
+            s.title = "一覧"
+            s.append(["番号", "備考"])
+            s.append([1, "zq合否結果は架空"])
+            s["A2"].comment = Comment("入学選考", "x")
+            w.create_sheet("合否判定").sheet_state = "hidden"
+        p = load_project(h.book(self, fill), auto=True)
+        self.assertEqual(p.decision_places, ("シート「一覧」のA2のコメント", "シート「一覧」のB2", "シート「合否判定」（非表示）の名前"))
+        text = blocked_reason(p.decision_places)
+        self.assertIn("シート「一覧」のB2", text)
+        self.assertNotIn("zq", text)
+        self.assertNotIn("一覧", repr(p))
+        with self.assertRaises(ForgeError):
+            finish(p, 5, default_rules(p))
+        self.assertIn("など、5か所", blocked_reason(tuple("abcde")))
+
+    def test_ordinary_tables_have_no_places(self):
+        p = load_project(h.book(self, lambda w: [w.active.append(r) for r in (["氏名", "点数"], ["架空A", 60], ["架空B", 70])]), auto=True)
+        self.assertEqual(p.decision_places, ())
 
 
 class QuestionTests(unittest.TestCase):

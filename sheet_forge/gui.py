@@ -17,7 +17,7 @@ from .core import ForgeError, save_candidate, write_new
 from .desktop import Desktop, table
 from .detail import DetailSettings, region_name
 from .launcher import signal_ready
-from .messages import REMARKS, explain, file_problem
+from .messages import REMARKS, blocked_reason, explain, file_problem
 from .plan import KIND_NAMES, answer, default_rules, finish, keep_formula, questions, rule_for, short
 from .privacy import ensure_exportable
 from .schema_import import load_schema
@@ -402,7 +402,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
             self.output_choice.set("")
             self.render_output()
             self.headline.set("この表は出力できません" if blocked else "")
-            self.summary.set("合否判定や入学選考にかかわる語が、表やシート名、コメントなどに含まれています。この種類の表は、設定を変えても出力できません。" if blocked else "")
+            self.summary.set(blocked_reason(self.project.decision_places) if blocked else "")
             return
         self.headline.set("ダミーデータができました")
         self.summary.set(self.summarize())

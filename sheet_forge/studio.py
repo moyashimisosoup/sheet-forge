@@ -155,6 +155,8 @@ class Project:
     # Source strings outside a table body that coincide with that table's own headings.
     heading_overlaps: set[str] = field(default_factory=set,repr=False)
     remarks: tuple[str, ...] = ()
+    # Where a blocking word was found. For the local screen only; never exported.
+    decision_places: tuple[str, ...] = field(default=(),repr=False)
 
     def schema(self):
         return {"schema_version":4,"status":"review_required","regions":[
@@ -221,6 +223,21 @@ def _decision_marker(value):
     if not isinstance(value,str):return False
     n=re.sub(r"\s+","",_normal(value))
     return any(x in n for x in ("合否判定","合否基準","合否結果","入学選考","入試判定","入試合否"))
+
+def _decision_places(wb, limit=50):
+    """Tell the user which sheet and cell to look at, without repeating the text itself."""
+    found=[]
+    for name,d in wb.defined_names.items():
+        if _decision_marker(name) or _decision_marker(getattr(d,"attr_text",None)):found.append("名前の定義")
+    for ws in wb.worksheets:
+        sheet=f"シート「{ws.title}」"+("" if ws.sheet_state=="visible" else "（非表示）")
+        if _decision_marker(ws.title):found.append(sheet+"の名前")
+        for row in ws.iter_rows():
+            for c in row:
+                if _decision_marker(c.value):found.append(f"{sheet}の{c.coordinate}")
+                if c.comment and _decision_marker(c.comment.text):found.append(f"{sheet}の{c.coordinate}のコメント")
+                if len(found)>=limit:return tuple(dict.fromkeys(found))
+    return tuple(dict.fromkeys(found))
 
 def _sensitive_heading(label):
     n=_normal(label)
@@ -460,7 +477,8 @@ def analyze(wb, selections=None, header_depths=None, *, auto=False, notices=()):
             for label in cleared:
                 heading_overlaps.update(x for x in sensitive if (x==label or 6<=len(x)<=128 and x in label) and x not in body_text)
         if getattr(wb.properties,"creator",None)=="Sheet Forge" and "own_output" not in remarks:remarks.append("own_output")
-        return Project(tuple(regions),sensitive,headings,numeric_source,frozenset(notices),heading_overlaps,tuple(remarks))
+        return Project(tuple(regions),sensitive,headings,numeric_source,frozenset(notices),heading_overlaps,tuple(remarks),
+                       _decision_places(wb) if "decision_block" in notices else ())
     except ForgeError:
         raise
     except Exception:

@@ -26,3 +26,8 @@ class FeedTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):choose_activation(s,lambda v:False)
         self.assertEqual(s["Version"],"0.1.1")
         with self.assertRaises(ValueError):choose_activation({"Version":"0.1.2","PendingVersion":"0.1.1"},lambda v:True)
+        # Repair: the same version again keeps the fallback, and still has to start.
+        same={"Version":"0.1.2","PreviousVersion":"0.1.1","PendingVersion":"0.1.2"}
+        self.assertEqual(choose_activation(same,lambda v:True),{"Version":"0.1.2","PreviousVersion":"0.1.1","PendingVersion":""})
+        with self.assertRaises(RuntimeError):choose_activation(same,lambda v:False)
+        self.assertEqual(choose_activation({"Version":"0.1.2","PendingVersion":"0.1.2"},lambda v:True)["PreviousVersion"],"")

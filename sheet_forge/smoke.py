@@ -223,7 +223,7 @@ def reminder_flow(app, simple, blocked):
         # Hiding the reminder never opens the way for a blocked workbook.
         app.open_project(blocked)
         check(app.page == 2 and app.candidate is None and str(app.save_btn.cget("state")) == "disabled", "blocked workbook")
-        check(not app.export_reminder() and app.headline.get() == "この表は出力できません", "blocked reason")
+        check(not app.export_reminder() and app.headline.get() == "この表は出力できません" and "のA1" in app.summary.get(), "blocked reason")
         with patch("sheet_forge.paste.write_clipboard") as board:
             app.copy()
             app.save()

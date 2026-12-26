@@ -67,13 +67,13 @@ japanese.Desktop=デスクトップにショートカットを作成
 japanese.Startup=Windowsサインイン時に起動
 japanese.Launch=Sheet Forgeを起動
 japanese.SafePath=LocalAppData\Programs配下の専用の空フォルダーを選択してください。リンク先や他のデータ領域は使用できません。
-japanese.Existing=既存のインストール先を使用してください。同版・旧版の上書きはできません。
+japanese.Existing=既存のインストール先を使用してください。新しい版が入っているときは、古い版を入れられません。
 japanese.Uninstall=更新候補・設定・ユーザーのExcelは保持されます。インストール済みプログラムとショートカットを削除します。
 english.Desktop=Create a desktop shortcut
 english.Startup=Start when signing in
 english.Launch=Launch Sheet Forge
 english.SafePath=Choose an empty dedicated directory under LocalAppData\Programs. Links are not allowed.
-english.Existing=Use the registered directory and a strictly newer version.
+english.Existing=Use the registered directory. An older version cannot replace a newer one.
 english.Uninstall=User workbooks, settings and update inbox are retained.
 
 [Tasks]
@@ -202,10 +202,11 @@ begin
     Result := CustomMessage('Existing');
     if Canonical(Existing) <> Path then Exit;
     if not RegQueryDWordValue(HKCU, 'Software\Sheet Forge\Installer', 'VersionRank', Rank) then Exit;
-    if Rank >= {#VersionRank} then Exit;
+    // The same version may be installed again to repair damaged files.
+    if Rank > {#VersionRank} then Exit;
     Count := 0;
     if not SafeTree(Path,0,Count) then Exit;
-    if DirExists(NewVersionDir) or FileExists(NewVersionDir) then Exit;
+    if FileExists(NewVersionDir) then Exit;
   end else if not EmptyDir(Path) then Exit;
   Result := '';
 end;

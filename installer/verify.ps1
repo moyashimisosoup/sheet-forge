@@ -107,7 +107,17 @@ $junction=Join-Path $target 'unsafe-link'
 New-Item -ItemType Junction -Path $junction -Target $unknown | Out-Null
 Invoke-Setup $SetupB $target 'desktopicon' 'reject-junction' $false
 [IO.Directory]::Delete($junction)
-Invoke-Setup $SetupA $target 'desktopicon' 'reject-same' $false
+# Reinstalling the same version repairs damaged program files and changes nothing else.
+function Repair($setup,$file,$version,$previous,$name){
+  $good=(Get-FileHash -LiteralPath $file).Hash
+  [IO.File]::WriteAllText($file,'damaged')
+  Invoke-Setup $setup $target 'desktopicon' $name $true
+  if((Get-FileHash -LiteralPath $file).Hash -ne $good){throw 'Repair did not restore the program'}
+  $state=Get-ItemProperty $key
+  if($state.Version -ne "$version" -or "$($state.PreviousVersion)" -ne "$previous" -or $state.PendingVersion){throw 'Repair changed the registration'}
+  Smoke $launcher
+}
+Repair $SetupA $a $versionA '' 'repair-first'
 Invoke-Setup $SetupB $target 'desktopicon' 'upgrade' $true
 Smoke $launcher
 Smoke $b
@@ -118,6 +128,7 @@ Assert-Link $desktopLink $launcher
 if(Test-Path $startupLink){throw 'Deselected startup link remains'}
 if((Get-FileHash $a).Hash -ne $oldHash){throw 'Old version changed'}
 Smoke $a
+Repair $SetupB $b $versionB $versionA 'repair-upgraded'
 Invoke-Setup $SetupA $target 'desktopicon' 'reject-downgrade' $false
 # A missing staged candidate must not change active pointer.
 Set-ItemProperty $key PendingVersion ($versionMissing.ToString())
@@ -142,4 +153,4 @@ if($p.ExitCode -ne 0){throw 'Uninstall failed'}
 foreach($item in @($a,$b,$launcher,$desktopLink,$menuLink,$startupLink)){if(Test-Path $item){throw 'Installed file/link remains'}}
 if(Test-Path $key){if((Get-ItemProperty $key).InstallDir){throw 'Registration remains'}}
 foreach($p in $hashes.Keys){if((Get-FileHash -LiteralPath $p).Hash -ne $hashes[$p]){throw 'Canary changed'}}
-Write-Host 'Initial installation, newer-version upgrade, old version preservation, downgrade rejection, uninstall and canary preservation passed.'
+Write-Host 'Initial installation, newer-version upgrade, old version preservation, same-version repair, downgrade rejection, uninstall and canary preservation passed.'

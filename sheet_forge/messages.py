@@ -39,6 +39,15 @@ REMARKS = {
 }
 
 
+def blocked_reason(places):
+    """Why every mode stops, and where to look."""
+    text = "合否判定や入学選考にかかわる語が含まれているため、設定を変えても出力できません。"
+    if not places:
+        return text
+    rest = f"など、{len(places)}か所" if len(places) > 3 else ""
+    return f"{text}\n見つかった場所：{'、'.join(places[:3])}{rest}"
+
+
 def explain(exc):
     return CODES.get(getattr(exc, "code", "")) or TEXTS.get(str(exc)) or "この設定では作れませんでした。「細かい設定」で、表の範囲と列の種類を確認してください。"
 

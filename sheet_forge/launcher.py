@@ -49,10 +49,12 @@ def write_state(**kwargs):
 def choose_activation(state, probe):
     pending=state.get("PendingVersion")
     old=state.get("Version")
-    if not valid(pending) or (valid(old) and tuple(map(int,pending.split(".")))<=tuple(map(int,old.split(".")))):
+    if not valid(pending) or (valid(old) and tuple(map(int,pending.split(".")))<tuple(map(int,old.split(".")))):
         raise ValueError("Invalid pending version")
     if not probe(pending): raise RuntimeError("Candidate probe failed")
-    return {"Version":pending,"PreviousVersion":old if valid(old) else "","PendingVersion":""}
+    # Reinstalling the active version is a repair: keep the version it can still fall back to.
+    before=state.get("PreviousVersion") if pending==old else old
+    return {"Version":pending,"PreviousVersion":before if valid(before) else "","PendingVersion":""}
 
 def probe(root, version, allow_legacy=False):
     try:
