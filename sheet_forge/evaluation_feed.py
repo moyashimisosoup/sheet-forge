@@ -12,6 +12,7 @@ import shutil
 import tempfile
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 from . import private_feed
 from .update import UpdateError, high_water, version_tuple, LIMIT, inbox, _safe_local
 
@@ -75,10 +76,14 @@ def _json(path,folder):
 def check(current=None):
     current=high_water() if current is None else current
     folder=inbox()
-    # Bounded scan: the latest three successful runs for the fixed workflow.
-    data=_json(f"repos/{REPO}/actions/workflows/test.yml/runs?status=success&per_page=3",folder)
-    runs=data.get("workflow_runs")
-    if not isinstance(runs,list) or len(runs)>3:raise UpdateError("Invalid evaluation runs")
+    # Bounded scan: the latest two successful runs of each allowed source. Asking per branch keeps
+    # runs of other branches from pushing the distribution out of sight.
+    runs=[]
+    for branch,event in ((BRANCH,"pull_request"),("main","push")):
+        data=_json(f"repos/{REPO}/actions/workflows/test.yml/runs?branch={quote(branch,safe='')}&event={event}&status=success&per_page=2",folder)
+        found=data.get("workflow_runs")
+        if not isinstance(found,list) or len(found)>2:raise UpdateError("Invalid evaluation runs")
+        runs+=found
     found=[]
     for run in runs:
         if not valid_run(run):continue

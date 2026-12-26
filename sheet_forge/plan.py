@@ -1,0 +1,174 @@
+"""From an analysed table to a finished result without any setting, plus the few questions worth asking.
+
+Everything here runs locally. Questions may quote headings and formulas on screen; they are never exported.
+"""
+from __future__ import annotations
+from dataclasses import dataclass, replace
+from .core import ForgeError
+from .formula import validate
+from .privacy import build_protected, risky_heading, standard_rules, ensure_exportable
+from .studio import Rule, build
+
+KIND_NAMES = {
+    "name": "氏名", "kana": "フリガナ", "email": "メール", "phone": "電話番号", "address": "住所", "postal": "郵便番号",
+    "id": "ID・番号", "serial": "連番（1から）", "category": "選択肢", "number": "数値", "date": "日付", "datetime": "日時", "time": "時刻",
+    "bool": "はい／いいえ（真偽値）", "text": "自由な文章", "sum": "合計式（合成列）", "formula": "元の計算式を残す", "retain": "元の値を残す（要承認）",
+    "blank": "空欄にする", "remove": "この列を除く"}
+ASK = {"name": "人の名前", "phone": "電話番号", "email": "メールアドレス", "postal": "郵便番号", "id": "ID・番号", "number": "数値", "text": "ふつうの文章", "address": "住所"}
+OFFSET_KINDS = {"name", "kana", "email", "phone", "address", "postal", "text"}
+
+
+@dataclass(frozen=True)
+class Question:
+    key: tuple
+    title: str
+    detail: str
+    choices: tuple  # ((button text, value), ...); the first is the suggested answer
+
+
+def short(label, limit=28):
+    text = " ".join(label.split())
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+# Plausible sizes by heading alone; the numbers in the source are never consulted.
+RANGES = ((("年齢", "年令"), "18,79,0"), (("満足度", "評価", "5段階"), "1,5,0"), (("点", "国語", "数学", "英語", "理科", "社会", "スコア"), "0,100,0"),
+          (("金額", "料金", "売上", "費用", "会費", "請求", "給与", "予算"), "1000,98000,0"), (("単価", "価格", "定価"), "100,9800,0"),
+          (("数量", "個数", "人数", "件数", "回数", "枚数", "冊数", "在庫"), "1,60,0"), (("身長",), "145,190,0"), (("体重",), "40,95,0"), (("年度", "西暦"), "2015,2025,0"))
+
+
+def number_range(f):
+    """Only for whole-number formats: a range would replace decimals or percentages."""
+    if f.fmt not in ("General", "0", "#,##0"):
+        return ""
+    return next((value for words, value in RANGES if any(w in f.label for w in words)), "")
+
+
+def rule_for(f, kind, shown, **options):
+    """A fresh rule for one column. A hidden heading also hides the range chosen from it."""
+    return Rule(kind, f.pattern if kind == "id" else "", shown, parameters=number_range(f) if shown and kind == "number" else "", **options)
+
+
+def default_rules(project, keep=True):
+    """Headings stay, except where the first row may be a record or a heading looks organisation-internal."""
+    rules = {}
+    for r in project.regions:
+        for f in r.fields:
+            shown = keep and bool(f.label) and not r.header_doubt and not risky_heading(f.label)
+            rules[(r.key, f.column)] = rule_for(f, f.kind, shown)
+    return rules
+
+
+def keep_formula(project, rules, key):
+    """Approve one formula column. Its operands have to be generated as plain numbers."""
+    rules = dict(rules)
+    fields = {f.column: f for r in project.regions if r.key == key[0] for f in r.fields}
+    f = fields[key[1]]
+    rules[key] = rule_for(f, "formula", rules[key].approved_label, approved_formula=True)
+    for column in validate(f.formula_template[1], f.formula_template[0], lambda c: True):
+        other = fields.get(column)
+        if other and not other.formula_template and rules[(key[0], column)].kind in ("serial", "id"):
+            rules[(key[0], column)] = rule_for(other, "number", rules[(key[0], column)].approved_label)
+    return rules
+
+
+def questions(project, answered=()):
+    """Only what the evidence cannot settle, most consequential first."""
+    if "decision_block" in project.notices:
+        return []
+    found = []
+    for r in project.regions:
+        if r.header_doubt:
+            names = "、".join(short(f.label, 12) for f in r.fields[:4] if f.label)
+            found.append(Question(("header", r.key), "1行目は項目名（見出し）ですか？", f"「{names}」" + ("など" if len(r.fields) > 4 else ""),
+                                  (("いいえ、データです", False), ("はい、項目名です", True))))
+    risky = [(r.key, f) for r in project.regions if not r.header_doubt for f in r.fields if f.label and risky_heading(f.label)]
+    if risky:
+        names = "、".join(short(f.label, 14) for _, f in risky[:4])
+        found.append(Question(("risky",), "組織内だけで使う項目名はありますか？", f"「{names}」は、ひとまず隠しています。",
+                              (("隠したままにする", False), ("見せても問題ない", True))))
+    formulas = [(r, f) for r in project.regions for f in r.fields if f.formula_template]
+    if formulas:
+        shown = "　".join(f"{short(f.label or '計算列', 12)}：{short(f.formula_template[1], 34)}" for _, f in formulas[:3])
+        found.append(Question(("formula",), "計算式も残しますか？", shown,
+                              (("数値だけにする", False), ("計算式を残す", True))))
+    for r in project.regions:
+        if r.header_doubt and ("header", r.key) not in answered:
+            continue  # Settle the heading row first, or the next question would quote a record.
+        for f in r.fields:
+            if f.options:
+                name = f"「{short(f.label)}」" if f.label else f"{f.column}列目"
+                first = f.options[0]
+                if len(f.options) == 2:
+                    other = f.options[1]
+                    choices = (("はい", first), (f"いいえ、{ASK.get(other, KIND_NAMES[other])}", other))
+                    title = f"{name}は{ASK.get(first, KIND_NAMES[first])}ですか？"
+                else:
+                    choices = tuple((ASK.get(k, KIND_NAMES[k]), k) for k in f.options)
+                    title = f"{name}には何が入りますか？"
+                found.append(Question(("kind", r.key, f.column), title, "", choices))
+    return [q for q in found if q.key not in answered]
+
+
+def answer(project, rules, question, value):
+    """Return changed rules. An explicit answer is the approval the generator asks for."""
+    rules = dict(rules)
+    kind = question.key[0]
+    fields = {(r.key, f.column): f for r in project.regions for f in r.fields}
+    if kind == "header":
+        for key, f in fields.items():
+            if key[0] == question.key[1]:
+                rules[key] = rule_for(f, rules[key].kind, bool(value and f.label and not risky_heading(f.label)))
+    elif kind == "risky":
+        for key, f in fields.items():
+            if f.label and risky_heading(f.label):
+                rules[key] = replace(rules[key], approved_label=bool(value))
+    elif kind == "formula":
+        for key, f in fields.items():
+            if f.formula_template:
+                rules = keep_formula(project, rules, key) if value else {**rules, key: rule_for(f, "number", rules[key].approved_label)}
+    elif kind == "kind":
+        key = question.key[1:]
+        rules[key] = rule_for(fields[key], value, rules[key].approved_label)
+    return rules
+
+
+def finish(project, rows, rules, sheets=(), *, mode="標準", coordinates=True, region_rows=None, palette=False):
+    """Build, settling routine conflicts instead of stopping. Returns (raw, report, rules used, notes).
+
+    Adjustments only ever reveal less (hide a heading, move away from source values) or change layout.
+    Anything else still raises.
+    """
+    ensure_exportable(project)
+    if mode == "機密構造保護":
+        raw, report = build_protected(project)
+        return raw, report, rules, []
+    if mode == "標準":
+        standard_rules(project, rules)
+    rules, sheets, notes, push = dict(rules), set(sheets), [], False
+    fields = {(r.key, f.column): (r, f) for r in project.regions for f in r.fields}
+    for _ in range(300):
+        try:
+            raw, report = build(project, rows, rules, sheets, preserve_coordinates=coordinates, region_rows=region_rows, preserve_palette=palette, push_down=push)
+            return raw, report, rules, list(dict.fromkeys(notes))
+        except ForgeError as exc:
+            key = exc.where
+            name = f"「{short(fields[key][1].label, 16) or '名前のない列'}」" if key in fields else ""
+            rule = rules.get(key) if key in fields else None
+            if exc.code == "overlap" and coordinates and not push:
+                push = True
+                notes.append("行数が増えて表が重なるため、下の表を下げました。")
+            elif exc.code in ("label_collision", "label_length") and rule and rule.approved_label:
+                rules[key] = replace(rule, approved_label=False)
+                notes.append(f"{name}は、" + ("表の中身と同じ文字を含むため、項目名を隠しました。" if exc.code == "label_collision" else "長すぎるため、項目名を隠しました。"))
+            elif exc.code == "title_collision" and key and key[0] in sheets:
+                sheets.discard(key[0])
+                notes.append("表の中身と同じ文字を含むため、シート名を隠しました。")
+            elif exc.code == "value_collision" and rule and rule.kind in OFFSET_KINDS and rule.offset < 8000:
+                rules[key] = replace(rule, offset=rule.offset + 1000)
+            elif exc.code == "id_capacity" and rule and not rule.link and len(rule.pattern) < (12 if set(rule.pattern) <= {"D"} else 32):
+                rules[key] = replace(rule, pattern=rule.pattern + "D")
+                notes.append(f"{name}は、元の番号を避けるため桁数を増やしました。")
+            else:
+                raise
+    raise ForgeError("Unable to settle generation conflicts")

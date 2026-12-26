@@ -4,7 +4,7 @@ from datetime import date,datetime,time,timedelta
 from decimal import Decimal
 from openpyxl.utils.cell import column_index_from_string
 
-EXTRA_KINDS={"postal","time","datetime","sum"}
+EXTRA_KINDS={"postal","time","datetime","sum","serial"}
 NUM=re.compile(r"-?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,4})?\Z",re.ASCII)
 ISO=re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z",re.ASCII)
 def parameters(kind, raw):
@@ -28,23 +28,26 @@ def parameters(kind, raw):
         return cols
     raise ValueError("Invalid generator settings")
 
-def varied(kind,n,parsed):
+def varied(kind,n,parsed,salt=0):
     # First two rows are lower/upper boundary cases; subsequent rows cover interior.
     if kind=="number" and parsed:
         lo,hi,places=parsed
-        integer=lo if n==1 else hi if n==2 else lo+((n*7919)%(hi-lo+1))
+        integer=lo if n==1 else hi if n==2 else lo+((n*7919+salt*104729)%(hi-lo+1))
         return integer if not places else integer/(10**places)
     if kind in {"date","datetime"}:
         lo,hi=parsed or (date(2000,1,1),date(2009,12,31))
         day=lo if n==1 else hi if n==2 else lo+timedelta(days=(n*37)%((hi-lo).days+1))
         return day if kind=="date" else datetime.combine(day,time(n%24,(n*7)%60))
+    if kind=="serial":return n
     if kind=="time":return time(n%24,(n*7)%60)
     if kind=="postal":return f"000-{n:04d}"
     if kind in {"name","kana"}:
         jp=("太郎","花子","葵","蓮","結衣","陽","凛","湊")
         ka=("タロウ","ハナコ","アオイ","レン","ユイ","ハル","リン","ミナト")
         i=(n-1)%len(jp)
-        return f"架空 {jp[i]}{n:04d}" if kind=="name" else f"カクウ {ka[i]}{n:04d}"
+        # Numbers above 1000 are only used to get away from source text: change the fixed part too.
+        if kind=="name":return f"{'見本' if n>1000 else '架空'} {jp[i]}{n:04d}"
+        return f"{'ミホン' if n>1000 else 'カクウ'} {ka[i]}{n:04d}"
     if kind=="address":
-        return f"架空県見本市サンプル町{(n-1)%9+1}丁目{n}番"
+        return f"{'例示県架空市見本町' if n>1000 else '架空県見本市サンプル町'}{(n-1)%9+1}丁目{n}番"
     raise ValueError("Unsupported preset")

@@ -30,13 +30,21 @@ MAX_ROWS = 10000
 MAX_COLS = 128
 MAX_CELLS = 150000
 MAX_SHEETS = 20
+MAX_LABEL = 512
 SAFE_FORMATS = {"General", "0", "0.0", "0.00", "0.000", "#,##0", "#,##0.00", "0%", "0.0%", "0.00%", "yyyy-mm-dd", "yyyy/mm/dd", "m/d", "mm/dd", "h:mm", "hh:mm", "@"}
 SHEET_XML = re.compile(r"xl/worksheets/sheet[0-9]+\.xml\Z")
 OUTPUT_PART = re.compile(r"(?:\[Content_Types\]\.xml|_rels/\.rels|docProps/(?:app|core)\.xml|xl/(?:workbook\.xml|_rels/workbook\.xml\.rels|styles\.xml|theme/theme1\.xml|worksheets/sheet[0-9]+\.xml))\Z")
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
 class ForgeError(ValueError):
-    """Generic safe error; no source values or paths."""
+    """Generic safe error; no source values or paths.
+
+    ``code`` and ``where`` are for the local UI: a fixed word and a (region key, column) pair.
+    """
+    def __init__(self, message="", *, code="", where=None):
+        super().__init__(message)
+        self.code = code
+        self.where = where
 
 def _check_zip(raw: bytes, *, output: bool = False) -> None:
     if not raw or len(raw) > MAX_ARCHIVE:
@@ -46,6 +54,7 @@ def _check_zip(raw: bytes, *, output: bool = False) -> None:
         if len(infos) > MAX_PARTS or sum(i.file_size for i in infos) > MAX_EXPANDED:
             raise ForgeError("Archive expansion limit")
         names = set()
+        tags = {}
         cell_count = 0
         sheet_count = 0
         merged_area = 0
@@ -64,6 +73,7 @@ def _check_zip(raw: bytes, *, output: bool = False) -> None:
                 raise ForgeError("Active content unsupported")
             if n.lower().endswith((".xml", ".rels")):
                 root = fromstring(z.read(i), forbid_dtd=True, forbid_entities=True, forbid_external=True)
+                tags[n] = root.tag
                 if output and n.endswith(".rels"):
                     if any(e.get("TargetMode", "").lower() == "external" for e in root):
                         raise ForgeError("External output relation")
@@ -89,7 +99,7 @@ def _check_zip(raw: bytes, *, output: bool = False) -> None:
                             raise ForgeError("Unexpected output feature")
         if "[Content_Types].xml" not in names or "xl/workbook.xml" not in names:
             raise ForgeError("Not a supported workbook")
-        try: check_package(z,names,output)
+        try: check_package(z,names,output,tags)
         except Exception: raise ForgeError("Unsupported workbook package structure") from None
 
 @dataclass(frozen=True)
@@ -186,6 +196,9 @@ def inspect(path: Path) -> Schema:
         raise ForgeError("Unable to inspect workbook") from None
 
 def _value(kind: str, n: int):
+    """Numbers above 1000 are only used to get away from source text, so they also use other fixed parts."""
+    if n > 1000 and kind in {"email", "phone", "text"}:
+        return {"email": f"user{n}@dummy.test", "phone": f"0000-00-{n}", "text": f"Text-{n}"}[kind]
     return {
         "name": lambda: f"架空 太郎{n:04d}",
         "kana": lambda: f"カクウ タロウ{n:04d}",
@@ -244,10 +257,20 @@ def generate(schema: Schema, rows: int = 10, overrides: dict[tuple[int,int],str]
     _check_zip(result, output=True)
     return result
 
+def write_new(path: Path, raw: bytes) -> None:
+    """Create a file or nothing: never overwrite, never leave a partial file behind."""
+    with path.open("xb") as f:
+        try:
+            f.write(raw)
+            f.flush()
+        except BaseException:
+            f.close()
+            path.unlink(missing_ok=True)
+            raise
+
 def save_candidate(raw: bytes, path: Path) -> None:
     """Explicit candidate save; never overwrite a file."""
     if path.suffix.lower() != ".xlsx":
         raise ForgeError("Output must be xlsx")
     _check_zip(raw, output=True)
-    with path.open("xb") as f:
-        f.write(raw)
+    write_new(path, raw)

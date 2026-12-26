@@ -16,12 +16,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install --require-hashes -r requirements.txt
       - run: python -m unittest discover -s tests -v
+        env:
+          # The hosted runner is disposable, so the real clipboard may be used there.
+          SHEET_FORGE_CLIPBOARD_TEST: ${{ runner.os == 'Windows' && '1' || '' }}
       - run: python -m compileall -q sheet_forge run_sheet_forge.py run_launcher.py
       - name: Verify synthetic processing in isolated Linux network namespace
         if: runner.os == 'Linux'
@@ -36,13 +39,26 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r requirements-build.txt
+      - run: python -m pip install --require-hashes -r requirements-build.txt
       - run: python run_sheet_forge.py --self-test
-      - run: python -m PyInstaller --noconfirm --clean --windowed --onedir --name SheetForge run_sheet_forge.py
+      - name: Read version numbers from the source and prepare icon and license notices
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python tools/build_files.py env | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          if($LASTEXITCODE -ne 0){throw 'Version unavailable'}
+          python tools/build_files.py icon app.ico
+          if($LASTEXITCODE -ne 0){throw 'Icon failed'}
+          python tools/build_files.py notices THIRD_PARTY_NOTICES.txt
+          if($LASTEXITCODE -ne 0){throw 'Notices failed'}
+      - run: python -m PyInstaller --noconfirm --clean --windowed --onedir --icon app.ico --name SheetForge run_sheet_forge.py
+      - run: python tools/build_files.py trim dist/SheetForge
+      - run: Copy-Item THIRD_PARTY_NOTICES.txt dist/SheetForge/
+        shell: pwsh
       - name: Verify packaged GUI with Windows outbound firewall blocked
         shell: pwsh
         run: ./installer/verify_offline.ps1 -Executable dist/SheetForge/SheetForge.exe
@@ -51,7 +67,7 @@ jobs:
           if (!(Test-Path dist/SheetForge/SheetForge.exe)) { throw "Missing executable" }
           Compress-Archive -Path dist/SheetForge -DestinationPath SheetForge-evaluation-win.zip
           (Get-FileHash SheetForge-evaluation-win.zip -Algorithm SHA256).Hash.ToLower() + "  SheetForge-evaluation-win.zip" | Set-Content SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: SheetForge-evaluation-windows
           path: |
@@ -65,22 +81,27 @@ jobs:
           $compiler=Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           if(!(Test-Path $compiler)){throw 'Inno Setup 6 unavailable'}
           New-Item -ItemType Directory -Path setup-dist,setup-fixture -Force | Out-Null
-          python -m PyInstaller --noconfirm --clean --windowed --onefile --name SheetForgeLauncher --distpath launcher-dist --workpath launcher-build run_launcher.py
+          python -m PyInstaller --noconfirm --clean --windowed --onefile --icon app.ico --name SheetForgeLauncher --distpath launcher-dist --workpath launcher-build run_launcher.py
           if($LASTEXITCODE -ne 0){throw 'Launcher build failed'}
           $launcher=(Resolve-Path launcher-dist/SheetForgeLauncher.exe).Path
           $src=(Resolve-Path dist/SheetForge).Path
           $out=(Resolve-Path setup-dist).Path
-          & $compiler "/DPublishDir=$src" "/DLauncherFile=$launcher" "/DOutputDirPath=$out" '/DAppVersion=0.1.12' '/DVersionRank=112' installer/SheetForge.iss
+          $icon="/DIconFile=$((Resolve-Path app.ico).Path)"
+          & $compiler "/DPublishDir=$src" "/DLauncherFile=$launcher" "/DOutputDirPath=$out" $icon "/DAppVersion=$env:SF_VERSION" "/DVersionRank=$env:SF_RANK" installer/SheetForge.iss
           if($LASTEXITCODE -ne 0){throw 'Setup compile failed'}
           $original=Get-Content sheet_forge/version.py -Raw
           try {
-            $original.Replace('VERSION = "0.1.12"','VERSION = "0.1.13"') | Set-Content sheet_forge/version.py -Encoding utf8
-            python -m PyInstaller --noconfirm --clean --windowed --onedir --name SheetForge --distpath fixture-dist --workpath fixture-build run_sheet_forge.py
+            $changed=$original.Replace("VERSION = `"$env:SF_VERSION`"","VERSION = `"$env:SF_NEXT`"")
+            if($changed -ceq $original){throw 'Fixture version not replaced'}
+            $changed | Set-Content sheet_forge/version.py -Encoding utf8
+            python -m PyInstaller --noconfirm --clean --windowed --onedir --icon app.ico --name SheetForge --distpath fixture-dist --workpath fixture-build run_sheet_forge.py
             if($LASTEXITCODE -ne 0){throw 'Fixture build failed'}
+            python tools/build_files.py trim fixture-dist/SheetForge
+            if($LASTEXITCODE -ne 0){throw 'Fixture trim failed'}
           } finally { $original | Set-Content sheet_forge/version.py -Encoding utf8 }
           $fixture=(Resolve-Path fixture-dist/SheetForge).Path
           $fo=(Resolve-Path setup-fixture).Path
-          & $compiler "/DPublishDir=$fixture" "/DLauncherFile=$launcher" "/DOutputDirPath=$fo" '/DAppVersion=0.1.13' '/DVersionRank=113' installer/SheetForge.iss
+          & $compiler "/DPublishDir=$fixture" "/DLauncherFile=$launcher" "/DOutputDirPath=$fo" $icon "/DAppVersion=$env:SF_NEXT" "/DVersionRank=$env:SF_NEXT_RANK" installer/SheetForge.iss
           if($LASTEXITCODE -ne 0){throw 'Fixture setup compile failed'}
       - name: Sign synthetic upgrade fixture with ephemeral CI certificate
         timeout-minutes: 3
@@ -101,16 +122,16 @@ jobs:
           $env:SHEET_FORGE_SIGN_MODE='ci'
           $env:SHEET_FORGE_SIGN_THUMBPRINT=$cert.Thumbprint
           $env:SHEET_FORGE_EXPECTED_PIN=$pin
-          ./installer/sign-file.ps1 -File setup-fixture/SheetForge-Setup-0.1.13.exe
+          ./installer/sign-file.ps1 -File "setup-fixture/SheetForge-Setup-$env:SF_NEXT.exe"
           "SHEET_FORGE_CI_TEST_PIN=$pin" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Inspect signed synthetic setup version resources
         shell: pwsh
         run: |
-          $v=[Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path setup-fixture/SheetForge-Setup-0.1.13.exe).Path)
+          $v=[Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path "setup-fixture/SheetForge-Setup-$env:SF_NEXT.exe").Path)
           Write-Host "Product=[$($v.ProductName)] ProductVersion=[$($v.ProductVersion)] ProductParts=[$($v.ProductMajorPart).$($v.ProductMinorPart).$($v.ProductBuildPart).$($v.ProductPrivatePart)] FileParts=[$($v.FileMajorPart).$($v.FileMinorPart).$($v.FileBuildPart).$($v.FilePrivatePart)]"
       - name: Verify per-user setup lifecycle with synthetic data
         shell: pwsh
-        run: ./installer/verify.ps1 -SetupA setup-dist/SheetForge-Setup-0.1.12.exe -SetupB setup-fixture/SheetForge-Setup-0.1.13.exe
+        run: ./installer/verify.ps1 -SetupA "setup-dist/SheetForge-Setup-$env:SF_VERSION.exe" -SetupB "setup-fixture/SheetForge-Setup-$env:SF_NEXT.exe"
       - name: Remove isolated CI signing certificate
         if: always()
         shell: pwsh
@@ -127,16 +148,16 @@ jobs:
       - name: Hash evaluation setup
         shell: pwsh
         run: |
-          $exe=Get-Item setup-dist/SheetForge-Setup-0.1.12.exe
+          $exe=Get-Item "setup-dist/SheetForge-Setup-$env:SF_VERSION.exe"
           $hash=(Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $fixture=Get-Item setup-dist/SheetForge-synthetic-acceptance.xlsx
           $fixtureHash=(Get-FileHash $fixture.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText((Join-Path $exe.DirectoryName 'SETUP-SHA256.txt'),"$hash  $($exe.Name)"+[Environment]::NewLine+"$fixtureHash  $($fixture.Name)"+[Environment]::NewLine)
-          @{app="APP-037";version="0.1.12";channel="evaluation";commit=$env:GITHUB_SHA;run=$env:GITHUB_RUN_ID;setup_sha256=$hash;fixture_sha256=$fixtureHash;signature="unsigned evaluation";real_data_approved=$false} | ConvertTo-Json | Set-Content setup-dist/BUILD-INFO.json -Encoding utf8
+          @{app="APP-037";version=$env:SF_VERSION;channel="evaluation";commit=$env:GITHUB_SHA;run=$env:GITHUB_RUN_ID;setup_sha256=$hash;fixture_sha256=$fixtureHash;signature="unsigned evaluation";real_data_approved=$false} | ConvertTo-Json | Set-Content setup-dist/BUILD-INFO.json -Encoding utf8
           Write-Host "Signature status: $((Get-AuthenticodeSignature -LiteralPath $exe.FullName).Status)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: SheetForge-0.1.12-evaluation-setup
+          name: SheetForge-${{ env.SF_VERSION }}-evaluation-setup
           path: setup-dist/
           if-no-files-found: error
           retention-days: 30

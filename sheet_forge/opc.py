@@ -82,8 +82,10 @@ def _check_formulas(sheet):
         validate("="+(f.text or ""),int(row[1]),allowed)
     if checked!=sum(1 for _ in sheet.iter(S+"f")):raise ValueError("Unexpected formula position")
 
-def check_package(z,names,output=False):
-    """Accept the normal XLSX workbook/sheet graph. Reject alternate sheet paths."""
+def check_package(z,names,output=False,tags=None):
+    """Accept the normal XLSX workbook/sheet graph. Reject alternate sheet paths.
+    ``tags`` holds root tags already parsed by the caller, so large sheets are not parsed twice.
+    """
     ct=_root(z,"[Content_Types].xml")
     if ct.tag!=CT+"Types":raise ValueError("Invalid content types")
     overrides={};defaults={}
@@ -121,7 +123,7 @@ def check_package(z,names,output=False):
         typ,target=rels.get(rid,(None,None))
         if sh.tag!=S+"sheet" or typ!=OFFICE+"worksheet" or not target or not SHEET.fullmatch(target) or target in seen or overrides.get(target)!=SHEET_TYPE:
             raise ValueError("Invalid worksheet relationship")
-        if _root(z,target).tag!=S+"worksheet":raise ValueError("Invalid worksheet root")
+        if (tags[target] if tags and target in tags else _root(z,target).tag)!=S+"worksheet":raise ValueError("Invalid worksheet root")
         seen.add(target)
     if output:
         if seen!={n for n in names if SHEET.fullmatch(n)}:raise ValueError("Unreferenced worksheet")
