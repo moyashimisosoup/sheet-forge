@@ -190,6 +190,8 @@ def simple_format(fmt, allowed):
         return fmt or "General"
     first = re.sub(r"\[[^\]]*\]", "", fmt).split(";")[0]
     plain = re.sub(r'"[^"]*"|\\.|_.|\*.', "", first).strip().casefold()
+    if re.search(r"[0#]e[+-]", plain):
+        return "General"
     if re.search(r"[ymdge]", plain) and "0" not in plain and "#" not in plain:
         if "h" in plain:
             return "yyyy-mm-dd hh:mm" if "d" in plain else "hh:mm"

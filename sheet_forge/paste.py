@@ -22,7 +22,8 @@ from .studio import analyze
 SS = "{urn:schemas-microsoft-com:office:spreadsheet}"
 NAMED_FORMATS = {"General": "General", "Short Date": "yyyy/mm/dd", "Medium Date": "yyyy/mm/dd", "Long Date": "yyyy/mm/dd",
                  "General Date": "yyyy-mm-dd hh:mm", "Short Time": "hh:mm", "Medium Time": "hh:mm", "Long Time": "hh:mm",
-                 "Fixed": "0.00", "Standard": "#,##0.00", "Percent": "0.00%", "Currency": "#,##0", "Text": "@"}
+                 "Fixed": "0.00", "Standard": "#,##0.00", "Percent": "0.00%", "Currency": "#,##0", "Euro Currency": "#,##0", "Text": "@",
+                 "General Number": "General", "Scientific": "General", "Yes/No": "General", "True/False": "General", "On/Off": "General"}
 
 
 @dataclass
@@ -133,29 +134,58 @@ def _typed(kind, text, fmt):
     return Cell(text, "@" if fmt == "@" else "General")
 
 
-def grid_from_sheet_xml(raw):
-    if len(raw) > MAX_ARCHIVE:
-        raise ForgeError("Pasted data too large", code="too_large")
-    root = fromstring(raw.rstrip(b"\0"), forbid_dtd=True, forbid_entities=True, forbid_external=True)
-    if root.tag != SS + "Workbook":
-        raise ValueError("Unexpected clipboard document")
+def _number_formats(root):
+    """Format per style id. A style without its own number format takes its parent's, then the workbook default."""
     formats = {}
-    for style in root.iter(SS + "Style"):
+    for style in root.iter(SS + "Style"):  # parents always come first
         number = style.find(SS + "NumberFormat")
         if number is not None:
             fmt = number.get(SS + "Format", "General")
-            formats[style.get(SS + "ID")] = NAMED_FORMATS.get(fmt, fmt)
+            fmt = NAMED_FORMATS.get(fmt, fmt)
+        else:
+            fmt = formats.get(style.get(SS + "Parent", "Default"), "General")
+        formats[style.get(SS + "ID")] = fmt
+    return formats
+
+
+def _column_styles(table):
+    styles, last = {}, 0
+    for column in table.findall(SS + "Column"):
+        c = int(column.get(SS + "Index", last + 1))
+        span = int(column.get(SS + "Span", 0))
+        if c <= last or span < 0:
+            raise ValueError("Invalid column order")
+        if column.get(SS + "StyleID"):
+            for i in range(c, min(c + span, MAX_COLS) + 1):
+                styles[i] = column.get(SS + "StyleID")
+        last = c + span
+    return styles
+
+
+def grid_from_sheet_xml(raw):
+    if len(raw) > MAX_ARCHIVE:
+        raise ForgeError("Pasted data too large", code="too_large")
+    root = fromstring(raw.split(b"\0", 1)[0], forbid_dtd=True, forbid_entities=True, forbid_external=True)
+    if root.tag != SS + "Workbook":
+        raise ValueError("Unexpected clipboard document")
+    formats = _number_formats(root)
     table = root.find(f"{SS}Worksheet/{SS}Table")
     if table is None:
         raise ValueError("No table on clipboard")
-    rows, merges, r, used = [], [], 0, 0
+    columns = _column_styles(table)
+    rows, merges, last, hidden, used = [], [], 0, 0, 0
     for row in table.findall(SS + "Row"):
-        r = int(row.get(SS + "Index", r + 1))
-        if not 1 <= r <= MAX_ROWS:
+        position = int(row.get(SS + "Index", last + 1))
+        span = int(row.get(SS + "Span", 0))  # further empty rows written as one element
+        if position <= last or span < 0:
+            raise ValueError("Invalid row order")
+        if position + span > MAX_ROWS:
             raise ForgeError("Pasted data too large", code="too_large")
+        last = position + span
         if row.get(SS + "Hidden") == "1":
-            r -= 1  # filtered-out rows are not part of what the user sees
+            hidden += 1 + span  # rows the user cannot see are left out, without leaving a gap
             continue
+        r = position - hidden
         while len(rows) < r:
             rows.append([])
         line, c = rows[r - 1], 0
@@ -168,7 +198,7 @@ def grid_from_sheet_xml(raw):
             if used > MAX_CELLS:
                 raise ForgeError("Pasted data too large", code="too_large")
             data = cell.find(SS + "Data")
-            fmt = formats.get(cell.get(SS + "StyleID"), "General")
+            fmt = formats.get(cell.get(SS + "StyleID") or row.get(SS + "StyleID") or columns.get(c) or table.get(SS + "StyleID") or "Default", "General")
             while len(line) < c:
                 line.append(None)
             formula = cell.get(SS + "Formula")
