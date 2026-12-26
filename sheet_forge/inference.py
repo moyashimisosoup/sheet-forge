@@ -21,19 +21,23 @@ HINTS = (
     ("kana", ("フリガナ", "ふりがな", "ヨミガナ", "よみがな", "読み仮名", "氏名カナ", "カナ氏名", "カナ"), ("kana",)),
     ("email", ("メール",), ("email", "e-mail", "mail")),
     ("phone", ("電話", "携帯"), ("phone", "tel", "fax", "mobile")),
-    ("name", ("氏名", "姓名", "お名前"), ("name", "full name")),
+    ("name", ("氏名", "姓名", "お名前"), ("name", "full name", "surname")),
     ("address", ("住所", "所在地"), ("address",)),
     ("id", ("番号", "コード", "ＩＤ"), ("id", "code")),
     ("category", ("区分", "分類", "所属", "種別", "性別", "部署", "クラス"), ("category",)),
 )
 NOT_HINT = ("カナダ", "ip address", "mac address")
 # "Product name" is not a person: the bare English word counts only on its own or with one of these.
-ENGLISH_NAME = re.compile(r"(?:(?:full|first|last|family|given|middle|student|customer|employee|member|staff|teacher|contact|your)[ _-]?)?name\Z")
+ENGLISH_NAME = re.compile(r"(?:(?:full|first|last|family|given|middle|student|customer|employee|member|staff|teacher|contact|your)[ _-]?)*name\Z|surname\Z")
 # Headings that are a person's name only when they stand alone ("生徒会" and "職員室" are not).
 PERSON_ALONE = frozenset(("姓", "名", "氏", "苗字", "名字", "生徒", "児童", "園児", "学生", "職員", "社員", "従業員", "教員", "教師", "講師", "担任", "患者",
                           "利用者", "受講者", "受験者", "選手", "部員", "会員", "作成者", "承認者", "登録者", "発表者"))
 PERSON_NAME = re.compile(r"(?:生徒|児童|園児|学生|職員|社員|従業員|教員|教師|先生|講師|担任|会員|患者|利用者|受講者|受験者|選手|部員|メンバー|スタッフ|担当者|保護者|代表者|責任者"
                          r"|記入者|申請者|申込者|参加者|作成者|承認者|登録者|名義人|本人|子ども|子供)の?名\Z")
+# A name split over two columns. Checked only on columns that hold names.
+FAMILY = re.compile(r"(?<!同)姓\Z|(?:苗字|名字|surname)\Z|\A(?:氏|せい|セイ)\Z|(?<![a-z])(?:last|family)[ _-]?name\Z")
+GIVEN = re.compile(r"\A(?:名|めい|メイ)\Z|下の(?:お?名前|名)\Z|(?<![a-z])(?:first|given)[ _-]?name\Z")
+READING = re.compile(r"[ _-]?の?(?:フリガナ|ふりがな|ヨミガナ|よみがな|読み仮名|読み|よみ|カナ|かな|kana)[ _-]?の?")
 KANA_ALONE = frozenset(("せい", "めい", "セイ", "メイ", "かな"))
 AMOUNT = ("年齢", "金額", "料金", "売上", "費用", "会費", "請求額", "給与", "予算", "単価", "価格", "定価", "数量", "個数", "人数", "件数", "回数", "枚数", "冊数", "在庫", "点数", "得点", "合計", "小計")
 PERSON = ("保護者", "記入者", "申請者", "申込者", "参加者", "名前", "お客様", "顧客")
@@ -42,7 +46,7 @@ MAYBE_PERSON_END = re.compile(r"(?:者|宛名|(?:受取|依頼|代理|保証|相
 CONTACT = ("連絡先", "contact")
 HEADING_WORDS = tuple(w for _, words, _ in HINTS for w in words) + PERSON + MAYBE_PERSON + CONTACT + AMOUNT + (
     "品名", "商品", "年月日", "日付", "時刻", "時間", "年齢", "学年", "点数", "得点", "数量", "件数", "人数", "金額", "合計", "平均", "備考", "メモ", "内容",
-    "項目", "感想", "意見", "回答", "理由", "評価", "満足", "タイムスタンプ", "単価", "価格", "状態", "部門",
+    "科目", "摘要", "支払先", "品番", "書名", "著者", "役職", "曜日", "都道府県", "市区町村", "項目", "感想", "意見", "回答", "理由", "評価", "満足", "タイムスタンプ", "単価", "価格", "状態", "部門",
     "希望", "有無", "可否", "場所", "会場", "国語", "数学", "英語", "理科", "社会", "no", "no.", "date", "total", "memo", "note", "status")
 NUMERIC_FUNCTIONS = {"SUM", "SUMIF", "SUMIFS", "SUMPRODUCT", "SUBTOTAL", "AVERAGE", "AVERAGEIF", "AVERAGEIFS", "COUNT", "COUNTA",
                      "COUNTIF", "COUNTIFS", "ROUND", "ROUNDUP", "ROUNDDOWN", "INT", "ABS", "MAX", "MIN", "MEDIAN", "RANK",
@@ -76,9 +80,28 @@ def bare(label):
     return re.sub(r"\s*[(\[][^()\[\]]*[)\]]\Z", "", normal(label)).strip()
 
 
+def name_part(label):
+    """"family" or "given" when the heading names one part of a person's name, else ""."""
+    noted = re.search(r"[(\[]([^()\[\]]*)[)\]]\Z", normal(label))
+    for text in (bare(label), noted[1].strip() if noted else ""):
+        text = re.sub(r"[ _-]?[0-9]+\Z", "", READING.sub("", text)).strip()
+        if FAMILY.search(text):
+            return "family"
+        if GIVEN.search(text):
+            return "given"
+    return ""
+
+
+def whose(label):
+    """What is left of a name's heading without the words for a name: "保護者" of both "保護者名" and "保護者（カナ）"."""
+    text = re.sub(r"[\s()\[\]_・-]", " ", READING.sub("", normal(label)))
+    text = re.sub(r"氏名|姓名|お?名前|苗字|名字|surname|(?<![a-z])(?:full|first|last|family|given)?[ ]?name(?![a-z])", "", text).replace(" ", "")
+    return re.sub(r"の?(?:姓|名|氏|せい|めい|セイ|メイ)(?=[0-9]*\Z)", "", text)
+
+
 def person_heading(label):
     text = bare(label)
-    return text in PERSON_ALONE or PERSON_NAME.search(text) is not None
+    return text in PERSON_ALONE or PERSON_NAME.search(text) is not None or bool(name_part(label))
 
 
 def ends_with_person(label):
@@ -89,6 +112,11 @@ def ends_with_person(label):
 # Plausible sizes by heading alone; the numbers in the source are never consulted. The first match counts.
 RANGES = tuple((re.compile(pattern), value) for pattern, value in (
     (r"学年\Z", "1,6,0"),
+    (r"人口|世帯数|(?:来場|来館|訪問|利用)者数|(?:アクセス|閲覧|再生|表示|歩)数|ポイント", "100,50000,0"),
+    (r"(?<![a-z])score(?![a-z])", "0,100,0"),
+    (r"(?<![a-z])age(?![a-z])", "18,79,0"),
+    (r"(?<![a-z])(?:price|amount|fee|cost|salary|sales)(?![a-z])", "1000,98000,0"),
+    (r"(?<![a-z])(?:qty|quantity|count)(?![a-z])", "1,60,0"),
     (r"年齢|年令", "18,79,0"),
     (r"満足度|評価(?![額損益])|5段階", "1,5,0"),
     (r"単価|価格|定価|値段", "100,9800,0"),
@@ -97,7 +125,7 @@ RANGES = tuple((re.compile(pattern), value) for pattern, value in (
     (r"数量|在庫|(?<![係指変関])数\Z", "1,60,0"),
     (r"身長", "145,190,0"),
     (r"体重", "40,95,0"),
-    (r"年度|西暦|\A年\Z", "2015,2025,0"),
+    (r"年度|西暦|\A年\Z|(?:出版|発行|刊行|製造|設立|入学|卒業|入社)年\Z", "2015,2025,0"),
     (r"\A月\Z", "1,12,0"),
 ))
 
@@ -109,13 +137,33 @@ def heading_range(label):
     return next((value for pattern, value in RANGES if pattern.search(text)), "")
 
 
+# Born, joined, anything else (2000 to 2009), due: one row reads in this order, and no year looks like a current record.
+PERIODS = tuple((re.compile(pattern), value) for pattern, value in (
+    (r"生年月日|誕生日|(?<![a-z])(?:birth[a-z]*|dob)(?![a-z])", "1960-01-01,1989-12-31"),
+    (r"期限|締め?切|〆切|終了|返却|満了|完了|卒業|退[会社職院]|解約|まで\Z|(?<![a-z])(?:due|end|deadline)(?![a-z])", "2010-01-01,2014-12-31"),
+    (r"入[会社学]|採用|着任|設立|開設|(?<![a-z])(?:joined|hired)(?![a-z])", "1990-01-01,1999-12-31"),
+))
+CLOCKS = tuple((re.compile(pattern), value) for pattern, value in (
+    (r"休憩|残業|所要|遅刻|早退|延長", "00:15,02:00"),
+    (r"実働|(?:勤務|労働|利用|学習)時間", "04:00,08:00"),
+    (r"終了|終業|退[勤社室館]|閉[店館場]|帰|まで\Z|(?<![a-z])(?:end|finish|out)(?![a-z])", "16:00,20:00"),
+    (r"開始|始業|出[勤社]|入[室館場]|開[店館場演]|登校|から\Z|(?<![a-z])(?:start|begin|in)(?![a-z])", "08:00,11:00"),
+))
+
+
+def heading_period(label, kind):
+    """A range of dates or times by heading alone, like heading_range."""
+    text = bare(label)
+    return next((value for pattern, value in (CLOCKS if kind == "time" else PERIODS) if pattern.search(text)), "")
+
+
 def quantity_heading(label):
     return any(w in normal(label) for w in AMOUNT) or bool(heading_range(label))
 
 
 def heading_like(label):
     text = normal(label)
-    return any((_word(text, normal(w)) if w.isascii() else normal(w) in text) for w in HEADING_WORDS)
+    return bool(name_part(label)) or any((_word(text, normal(w)) if w.isascii() else normal(w) in text) for w in HEADING_WORDS)
 
 
 # --- values kept as text ----------------------------------------------------------------
@@ -243,6 +291,12 @@ def _choices(values):
     return len(values) >= 4 and distinct <= max(1, min(3, len(values) // 2)) and all(len(v) <= 12 for v in values)
 
 
+def _marks(values):
+    """One character each, such as a circle for every day attended."""
+    distinct = len({normal(v) for v in values})
+    return len(values) >= 3 and distinct <= max(1, len(values) // 2) and all(len(normal(v)) == 1 for v in values)
+
+
 def _text(label, values, shape):
     said = hint(label)
     fold = [normal(v) for v in values]
@@ -263,6 +317,8 @@ def _text(label, values, shape):
         return "phone", ("phone", "email", "text")
     if said in ("name", "kana") and not _choices(values):
         return said, ()
+    if name_part(label) and share(fold, lambda v: len(v) <= 20 and not digits(v)) >= 0.8:
+        return said if said == "kana" else "name", ()  # The same family name may well repeat.
     if said == "address" and not _choices(values):
         return "address", ()
     if said != "address" and share(fold, lambda v: re.search(r"(?:都|道|府|県).*(?:市|区|町|村)", v)) >= 0.9:
@@ -275,7 +331,7 @@ def _text(label, values, shape):
         return "id", ()
     if person_heading(label) and not _choices(values) and share(fold, lambda v: 1 <= len(v) <= 20 and not digits(v)) >= 0.8:
         return "name", ()
-    if _category(values) or (said and _choices(values)):
+    if _category(values) or _marks(values) or (said and _choices(values)):
         return "category", ()
     if share(fold, lambda v: 2 <= len(v) <= 20 and not digits(v)) >= 0.8:
         if ends_with_person(label):

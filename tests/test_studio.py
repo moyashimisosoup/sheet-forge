@@ -275,7 +275,7 @@ class StudioTests(unittest.TestCase):
         s.append([5,20,"=A2*B2","999-9999","SyntheticDate","SyntheticTime"])
         w.save(p);w.close()
         project=load_project(p)
-        rules={(1,1):Rule("number",parameters="-10,10,2"),(1,2):Rule("number",parameters="1,3,0"),(1,3):Rule("sum",parameters="A,B"),(1,4):Rule("postal"),(1,5):Rule("date",parameters="2000-02-01,2000-02-29"),(1,6):Rule("time")}
+        rules={(1,1):Rule("number",parameters="-10,10,2"),(1,2):Rule("number",parameters="1,3,0"),(1,3):Rule("sum",parameters="A,B"),(1,4):Rule("postal"),(1,5):Rule("date",parameters="2000-02-01,2000-02-29"),(1,6):Rule("time",parameters="08:30,17:45")}
         raw,report=build(project,3,rules)
         w=load_workbook(io.BytesIO(raw));s=w.active
         self.assertEqual(s["A2"].value,-10)
@@ -286,7 +286,9 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(s["D2"].value,"000-0001")
         self.assertEqual(s["E2"].value.date().isoformat(),"2000-02-01")
         self.assertEqual(s["E3"].value.date().isoformat(),"2000-02-29")
-        self.assertEqual(s["F2"].value.hour,1)
+        self.assertEqual(["08:30","17:45"],[s[x].value.strftime("%H:%M") for x in ("F2","F3")])
+        for invalid in ("17:45,08:30","08:30","24:00,25:00","8:30,9:00"):
+            with self.assertRaises(ForgeError):build(project,2,{**rules,(1,6):Rule("time",parameters=invalid)})
         self.assertEqual(report["generated_formulas"],3)
         w.close()
         for invalid in ("A,C","A,A","A,Z","A,[external]B","A,B2"):

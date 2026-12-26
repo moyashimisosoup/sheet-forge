@@ -18,7 +18,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import range_boundaries
 from .audit import TextAudit
 from .generators import EXTRA_KINDS, parameters, varied
-from .inference import classify, simple_format, written
+from .inference import classify, simple_format, whose, written
 from .layout import find_tables, header_doubt, header_text, overlap as _overlap, header_depth as _header_depth
 from .styles import SafeStyle, capture, apply, apply_like, height
 from .formula import template,translate
@@ -67,6 +67,23 @@ def _tokens(v):
 PLACEHOLDER=re.compile(r"Field_[0-9]{3}|Sheet_[0-9]{2}|GroupHeader_[1-5]_[0-9]{3}|Group-[0-9]{1,2}")
 def _placeholder(value):
     return PLACEHOLDER.fullmatch(value) is not None
+
+def column_groups(columns):
+    """{column: 0, 1, ...} so that a guardian is not the same invented person as the pupil, nor a fax number the telephone.
+
+    ``columns`` holds (column, rule, heading). A reading belongs to the name with the same words around it, else to the last name.
+    """
+    found,people,seen={},{},{"phone":0,"email":0}
+    last=0
+    for column,rule,label in columns:
+        if rule.kind in seen:
+            found[column]=seen[rule.kind]
+            seen[rule.kind]+=1
+        elif rule.kind in ("name","kana"):
+            who=whose(label) if rule.approved_label else column  # Nothing is known about a column whose heading is hidden.
+            if rule.kind=="name" or who in people:last=people.setdefault(who,len(people))
+            found[column]=last
+    return found
 
 def _literal(ws, row, col, value):
     cell = ws.cell(row, col, value)
@@ -647,6 +664,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
             for row in range(header_row+1,header_row+counts[r.key]+1):
                 ws.row_dimensions[row].height=max(ws.row_dimensions[row].height or 0,r.data_height)
             kept = 0
+            repeats=column_groups([(f.column,rules.get((r.key,f.column),Rule(f.kind,f.pattern)),f.label) for f in r.fields])
             mapping={}
             labels={}
             output_fields=[]
@@ -729,11 +747,11 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
                         finish(ws.cell(row,outcol,value))
                         expected_formulas[(title,row,outcol)]=value
                         continue
-                    elif rule.kind in {"postal","time","datetime","date","name","kana","address","serial"} or (rule.kind=="number" and params):v=varied(rule.kind,ordinal_n if rule.kind in {"name","kana","address","postal"} else n,params,outcol-1)
+                    elif rule.kind in {"postal","time","datetime","date","name","kana","address","serial"} or (rule.kind=="number" and params):v=varied(rule.kind,ordinal_n if rule.kind in {"name","kana","address","postal"} else n,params,outcol-1,repeats.get(f.column,0))
                     elif rule.kind=="number" and f.fmt.endswith("%"):v=((n*7+(outcol-1)*37)%101)/100
                     elif rule.kind=="number" and f.fmt in {"0.0","0.00","0.000","#,##0.00"}:v=((n*7+(outcol-1)*37)%101)+0.25
                     elif rule.kind=="number":v=(n*7+(outcol-1)*37)%101  # columns differ from each other
-                    else: v=_value(rule.kind,ordinal_n if rule.kind in {"email","phone","text"} else n)
+                    else: v=_value(rule.kind,ordinal_n if rule.kind in {"email","phone","text"} else n,repeats.get(f.column,0))
                     cell = _literal(ws,header_row+n,outcol,v)
                     if rule.kind=="retain":
                         # Retain the safe date/time storage type, not a custom source format.

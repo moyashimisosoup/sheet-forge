@@ -18,7 +18,7 @@ from .desktop import Desktop, table
 from .detail import DetailSettings, region_name
 from .launcher import signal_ready
 from .messages import REMARKS, blocked_reason, explain, file_problem
-from .plan import KIND_NAMES, answer, default_rules, finish, keep_formula, questions, rule_for, short
+from .plan import KIND_NAMES, answer, default_rules, finish, keep_formula, kind_name, questions, rule_for, short
 from .privacy import ensure_exportable
 from .schema_import import load_schema
 from .studio import load_project
@@ -493,11 +493,11 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
             label = " ".join(f["label"].split()) if self.headings else f"{n + 1}列目"
             if label.startswith("Field_"):
                 label = "（項目名を隠しています）"
-            texts = [label, KIND_NAMES[f["kind"]] + " ▾"] + [row[n] for row in rows[:12]]
+            texts = [label, kind_name(f["kind"], f["generator_parameters"]) + " ▾"] + [row[n] for row in rows[:12]]
             view.heading(key, text=label, anchor="e" if f["kind"] == "number" else "w")
             width = max(px(90), min(px(240), max(map(measure, texts)) + px(26)))
             view.column(key, width=width, minwidth=width, stretch=True, anchor="e" if f["kind"] == "number" else "w")
-        view.insert("", "end", tags=("kinds",), values=[KIND_NAMES[f["kind"]] + ("" if protected else " ▾") for f in region["fields"]])
+        view.insert("", "end", tags=("kinds",), values=[kind_name(f["kind"], f["generator_parameters"]) + ("" if protected else " ▾") for f in region["fields"]])
         for row in rows:
             view.insert("", "end", values=row)
         note = f"全{region['rows']}行のうち、はじめの{len(rows)}行を表示しています。" if region["rows"] > len(rows) else f"全{region['rows']}行です。"
