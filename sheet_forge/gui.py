@@ -17,6 +17,7 @@ from .core import ForgeError, save_candidate, write_new
 from .desktop import Desktop, table
 from .detail import DetailSettings, region_name
 from .launcher import signal_ready
+from .package import packaged
 from .messages import REMARKS, blocked_reason, explain, file_problem
 from .plan import KIND_NAMES, answer, default_rules, finish, keep_formula, kind_name, questions, rule_for, short
 from .privacy import ensure_exportable
@@ -75,7 +76,8 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
             root.bind(key, self.paste_key)
         for key in ("<Control-s>", "<Control-S>"):
             root.bind(key, lambda e: self.save() if self.page == 2 else None)
-        root.after(1200, self.auto_tick)
+        if self.updates:
+            root.after(1200, self.auto_tick)
         self.show_page(0)
 
     # --- frame and pages -------------------------------------------------------------
@@ -96,14 +98,24 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         more = ttk.Menubutton(header, text="その他")
         more.pack(side="right")
         self.update_btn = ttk.Button(header, text="更新を確認", style="Quiet.TButton", command=self.check_online)
-        self.auto_check = tk.BooleanVar(value=update.auto_enabled())
-        self.online_check = tk.BooleanVar(value=update.online_enabled())
+        self.updates = not packaged()  # The Store updates its own packages.
+        self.auto_check = tk.BooleanVar(value=self.updates and update.auto_enabled())
+        self.online_check = tk.BooleanVar(value=self.updates and update.online_enabled())
         menu = self.menu = tk.Menu(more, tearoff=False)
         more.configure(menu=menu)
         menu.add_command(label="構造JSONから作る…", command=self.open_json)
         menu.add_command(label="AIなどで使うときの注意", command=self.sharing_help)
         menu.add_command(label="保存時の注意をまた表示する", command=self.restore_reminder)
         menu.add_separator()
+        if self.updates:
+            self._update_menu(menu)
+            menu.add_separator()
+        self.licenses = Path(sys.executable).parent / "THIRD_PARTY_NOTICES.txt"
+        if getattr(sys, "frozen", False) and self.licenses.is_file():
+            menu.add_command(label="使用しているソフトウェアのライセンス", command=lambda: os.startfile(str(self.licenses)))
+        menu.add_command(label=f"バージョン {VERSION}（評価版）", state="disabled")
+
+    def _update_menu(self, menu):
         menu.add_command(label="新しい版を確認する", command=self.check_online)
         menu.add_checkbutton(label="起動中に新しい版を自動で確認する", variable=self.online_check, command=self.change_online)
         menu.add_command(label="配布ページを開く", command=self.open_evaluation_page)
@@ -115,11 +127,6 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
             menu.add_cascade(label="手元のファイルで更新する", menu=local)
         else:  # Without a trusted signer a local file can never be applied from here.
             menu.add_command(label="ダウンロードした更新の保存先を開く", command=self.open_updates)
-        menu.add_separator()
-        self.licenses = Path(sys.executable).parent / "THIRD_PARTY_NOTICES.txt"
-        if getattr(sys, "frozen", False) and self.licenses.is_file():
-            menu.add_command(label="使用しているソフトウェアのライセンス", command=lambda: os.startfile(str(self.licenses)))
-        menu.add_command(label=f"バージョン {VERSION}（評価版）", state="disabled")
 
     def _input_page(self, page):
         px, pad = self.theme.px, self.theme.pad
@@ -198,7 +205,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         blocked = i == 2 and "decision_block" in self.project.notices
         for j, step in enumerate(self.steps):
             step.configure(style="Active.Step.TLabel" if j == (1 if blocked else i) else "Step.TLabel")
-        if i == 0:
+        if i == 0 and self.updates:
             self.update_btn.pack(side="right", padx=self.theme.pad(0, 4))
         else:
             self.update_btn.pack_forget()

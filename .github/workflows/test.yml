@@ -140,6 +140,10 @@ jobs:
       - name: Verify per-user setup lifecycle with synthetic data
         shell: pwsh
         run: ./installer/verify.ps1 -SetupA "setup-dist/SheetForge-Setup-$env:SF_VERSION.exe" -SetupB "setup-fixture/SheetForge-Setup-$env:SF_NEXT.exe"
+      - name: Install and start the Store package layout with the ephemeral CI certificate
+        timeout-minutes: 8
+        shell: powershell
+        run: ./installer/verify_msix.ps1 -App dist/SheetForge -Thumbprint $env:SHEET_FORGE_CI_TEST_THUMB
       - name: Remove isolated CI signing certificate
         if: always()
         shell: pwsh
