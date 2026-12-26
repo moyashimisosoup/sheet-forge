@@ -65,6 +65,12 @@ def generator(kind,p):
     elif kind in ("date","datetime"):
         require(len(p)==2 and all(isinstance(x,str) and len(x)==10 for x in p))
         raw=",".join(p)
+    elif kind=="time":
+        require(len(p)==2 and all(isinstance(x,str) and len(x)==5 for x in p))
+        raw=",".join(p)
+    elif kind in ("name","kana"):
+        require(p in (["family"],["given"]))
+        raw=p[0]
     elif kind=="sum":
         raw=",".join(get_column_letter(integer(x,1,MAX_COLS)) for x in p)
     else:raise ForgeError("Unexpected generator parameters")

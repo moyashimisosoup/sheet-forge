@@ -195,15 +195,18 @@ def inspect(path: Path) -> Schema:
     except Exception:
         raise ForgeError("Unable to inspect workbook") from None
 
-def _value(kind: str, n: int):
-    """Numbers above 1000 are only used to get away from source text, so they also use other fixed parts."""
+def _value(kind: str, n: int, column: int = 0):
+    """Numbers above 1000 are only used to get away from source text, so they also use other fixed parts.
+
+    ``column`` tells the second telephone or mail column of a table from the first.
+    """
     if n > 1000 and kind in {"email", "phone", "text"}:
-        return {"email": f"user{n}@dummy.test", "phone": f"0000-00-{n}", "text": f"Text-{n}"}[kind]
+        return {"email": f"user{n}@dummy{column or ''}.test", "phone": f"0000-{column:02d}-{n}", "text": f"Text-{n}"}[kind]
     return {
         "name": lambda: f"架空 太郎{n:04d}",
         "kana": lambda: f"カクウ タロウ{n:04d}",
-        "email": lambda: f"user{n:04d}@example.com",
-        "phone": lambda: f"000-0000-{n:04d}",
+        "email": lambda: f"user{n:04d}@{f'mail{column + 1}.' if column else ''}example.com",
+        "phone": lambda: f"000-{column:04d}-{n:04d}",
         "address": lambda: f"架空市見本町{n}丁目",
         "id": lambda: f"TEST-{n:06d}",
         "category": lambda: f"Group-{(n-1)%3+1}",

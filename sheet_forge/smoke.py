@@ -163,6 +163,11 @@ def file_flow(app, folder, simple, multi):
         check(CANARY in str([app.source_table.item(i, "values") for i in app.source_table.get_children()]), "source shown on request")
         app.region_count.set("4")
         app.apply_region_count()
+        key = (app.active.key, app.active.fields[0].column)
+        for kind, given, kept in (("数値", "1,5,0", "1,5,0"), ("時刻", "1,5,0", ""), ("時刻", "09:00,17:30", "09:00,17:30"), ("氏名", "09:00,17:30", "")):
+            app.kind.set(kind)
+            app.parameters.set(given)
+            check(app.apply() and app.rules[key].parameters == kept, "a range stays with its kind")
         app.kind.set(KIND_NAMES["category"])
         app.category_count.set("4")
         check(app.apply(), "column rule")

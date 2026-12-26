@@ -5,7 +5,7 @@ from tkinter import ttk, messagebox
 from openpyxl.utils import get_column_letter
 from .desktop import table
 from .messages import explain
-from .plan import KIND_NAMES, default_rules, keep_formula, short
+from .plan import KIND_NAMES, default_rules, keep_formula, kind_name, options_for, short
 from .privacy import notices, risks
 from .studio import Rule, load_project, scan_layouts
 
@@ -178,7 +178,7 @@ class DetailSettings:
         self.table.delete(*self.table.get_children())
         for f in r.fields:
             rule = self.rule_of(r, f)
-            self.table.insert("", "end", iid=str(f.column), values=(get_column_letter(f.column), " ".join(f.label.split()), KIND_NAMES[rule.kind], rule.pattern,
+            self.table.insert("", "end", iid=str(f.column), values=(get_column_letter(f.column), " ".join(f.label.split()), kind_name(rule.kind, (rule.parameters,)), rule.pattern,
                                                                     "残す" if rule.approved_label else "隠す", rule.link))
         rows = self.table.get_children()
         if rows:
@@ -233,7 +233,7 @@ class DetailSettings:
             ttk.Spinbox(detail, from_=lo, to=hi, textvariable=var, width=8).grid(row=row, column=1, sticky="w")
         ttk.Label(detail, text="値の範囲").grid(row=2, column=0, sticky="w", pady=px(4))
         ttk.Entry(detail, textvariable=self.parameters, width=28).grid(row=2, column=1, sticky="ew")
-        ttk.Label(detail, text="数値：最小,最大,小数の桁数（例 0,100,0）\n日付：開始日,終了日（例 2025-04-01,2026-03-31）\n合計式：足す列（例 A,B）", style="Hint.TLabel").grid(row=3, column=0, columnspan=2, sticky="w", pady=px(8))
+        ttk.Label(detail, text="数値：最小,最大,小数の桁数（例 0,100,0）\n日付：開始日,終了日（例 2025-04-01,2026-03-31）\n時刻：開始,終了（例 09:00,17:30）\n合計式：足す列（例 A,B）", style="Hint.TLabel").grid(row=3, column=0, columnspan=2, sticky="w", pady=px(8))
         for row, label, var in ((0, "ID形式（D＝数字、U・L＝英字）", self.pattern), (1, "同じIDを使う列どうしのグループ名", self.link)):
             ttk.Label(ids, text=label).grid(row=row, column=0, sticky="w", pady=px(4), padx=pad(0, 12))
             ttk.Entry(ids, textvariable=var, width=20).grid(row=row, column=1, sticky="ew")
@@ -282,10 +282,14 @@ class DetailSettings:
         if k == "retain":
             self.rows.set(self.SAME)
         role = next(key for key, text in ROLES.items() if text == self.role.get())
+        # A range left as it was belongs to the old kind of data; the heading may suggest one for the new kind.
+        old, entered = self.rule_of(self.active, f), self.parameters.get().strip()
+        follow = k in ("name", "kana") or (k != old.kind and entered == old.parameters)
         rule = Rule(k, self.pattern.get().strip() if k == "id" else "", self.keep.get(), self.link.get().strip() if k == "id" else "", count,
-                    role if k == "id" else "row", blank, k == "retain", self.parameters.get().strip() if k in {"number", "date", "datetime", "sum"} else "", k == "formula")
+                    role if k == "id" else "row", blank, k == "retain", entered if k in {"number", "date", "datetime", "time", "sum"} else "", k == "formula")
         for column in selected:
-            self.rules[(self.active.key, column)] = rule
+            # Which part of a name to write follows each column's own heading, too.
+            self.rules[(self.active.key, column)] = replace(rule, parameters=options_for(self.field(column), k, rule.approved_label)) if follow and k != "sum" else rule
         if k == "formula":
             self.rules = keep_formula(self.project, self.rules, (self.active.key, f.column))
             self.rules[(self.active.key, f.column)] = rule

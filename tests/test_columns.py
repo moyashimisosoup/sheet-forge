@@ -1,10 +1,14 @@
 """What ordinary columns turn into. Every heading and value here is invented."""
 import io
+import json
 import unittest
 from openpyxl import load_workbook
 from sheet_forge import paste
-from sheet_forge.inference import heading_range, hint
-from sheet_forge.plan import default_rules, finish, questions
+from sheet_forge.inference import heading_period, heading_range, hint, name_part
+from sheet_forge.plan import answer, default_rules, finish, kind_name, questions, rule_for
+from sheet_forge.schema_import import decode
+
+from sheet_forge.core import ForgeError
 
 NAMES = [f"架野{x}" for x in ("そら", "うみ", "りく", "はる", "なぎ", "いと", "れお", "ふみ", "あお", "ゆめ", "こと", "しお")]
 N = range(12)
@@ -27,6 +31,12 @@ def made(label, values, as_text=False, rows=4):
     raw, *_ = finish(p, rows, default_rules(p))
     sheet = load_workbook(io.BytesIO(raw)).active
     return [sheet.cell(r, 2) for r in range(2, rows + 2)]
+
+
+def finish_(project, rows):
+    rules = default_rules(project)
+    raw, report, rules, _ = finish(project, rows, rules)
+    return project, rules, raw, report
 
 
 class WrittenValueTests(unittest.TestCase):
@@ -93,7 +103,7 @@ class HeadingTests(unittest.TestCase):
 
     def test_ranges(self):
         for label, expected in (("拠点数", "1,60,0"), ("点検数", "1,60,0"), ("評価額", "1000,98000,0"), ("評価", "1,5,0"), ("学年", "1,6,0"), ("食費（月）", "1000,98000,0"),
-                                ("社会", "0,100,0"), ("社会保険料", "1000,98000,0"), ("平均点", "0,100,0"), ("年", "2015,2025,0"), ("前年", ""), ("売上比率", ""), ("消費", ""), ("資料", ""), ("係数", "")):
+                                ("社会", "0,100,0"), ("社会保険料", "1000,98000,0"), ("平均点", "0,100,0"), ("年", "2015,2025,0"), ("前年", ""), ("出版年", "2015,2025,0"), ("世帯数", "100,50000,0"), ("Test score", "0,100,0"), ("Page", ""), ("Age", "18,79,0"), ("Account", ""), ("売上比率", ""), ("消費", ""), ("資料", ""), ("係数", "")):
             with self.subTest(label=label):
                 self.assertEqual(expected, heading_range(label))
 
@@ -101,6 +111,131 @@ class HeadingTests(unittest.TestCase):
         values = [c.value for c in made("身長", [f"{150 + i}.5" for i in N], True, 6)]
         self.assertTrue(all(145 <= v <= 190 for v in values))
         self.assertTrue(any(v != int(v) for v in values))
+
+
+class NamePartTests(unittest.TestCase):
+    """A name split over two columns becomes one invented name split the same way."""
+    PARTS = (("姓", "family"), ("苗字", "family"), ("生徒姓", "family"), ("保護者の姓", "family"), ("氏名（姓）", "family"), ("姓（カナ）", "family"), ("姓カナ", "family"), ("セイ", "family"),
+             ("Last Name", "family"), ("Surname", "family"), ("student_last_name", "family"), ("姓2", "family"), ("旧姓", "family"),
+             ("名", "given"), ("氏名（名）", "given"), ("名（カナ）", "given"), ("メイ", "given"), ("下の名前", "given"), ("First Name", "given"), ("given_name", "given"),
+             ("氏名", ""), ("姓名", ""), ("生徒名", ""), ("社員の名", ""), ("名前", ""), ("フリガナ", ""), ("Full Name", ""), ("name", ""), ("氏名（姓・名）", ""), ("担当", ""))
+
+    def test_headings(self):
+        for label, part in self.PARTS:
+            with self.subTest(label=label):
+                self.assertEqual(part, name_part(label))
+                if part:
+                    self.assertIn(kind(label, NAMES), ("name", "kana"))
+
+    def split(self, labels, rows=4):
+        source = [paste.Cell(x) for x in labels]
+        body = [[paste.Cell(f"架{'野山川原'[i % 4]}"), paste.Cell(f"そ{'らうみく'[i % 4]}{'あいう'[i % 3]}"), paste.Cell("カノ"), paste.Cell(f"ソ{'ラウミク'[i % 4]}")] for i in N]
+        return finish_(paste.project_from_grid([source] + body), rows)
+
+    def test_both_columns_make_one_name(self):
+        project, rules, raw, report = self.split(("姓", "名", "セイ", "メイ"))
+        sheet = load_workbook(io.BytesIO(raw)).active
+        self.assertEqual(["姓", "名", "セイ", "メイ"], [c.value for c in sheet[1]])
+        self.assertEqual(["架空0001", "太郎0001", "カクウ0001", "タロウ0001"], [c.value for c in sheet[2]])
+        self.assertEqual(["架空0002", "花子0002", "カクウ0002", "ハナコ0002"], [c.value for c in sheet[3]])
+        self.assertFalse([q for q in questions(project)])
+
+    def test_repeated_family_names_are_still_names(self):
+        self.assertEqual("name", kind("姓", ["架野", "架山", "架川"] * 4))
+        self.assertEqual("name", kind("Last Name", ["架野", "架山"] * 6))
+
+    def test_structure_json_keeps_the_part(self):
+        _, _, _, report = self.split(("姓", "名", "セイ", "メイ"))
+        bad = json.loads(json.dumps(report["output_schema"]))
+        again = decode(bad)
+        self.assertEqual(["family", "given", "family", "given"], [again.rules[k].parameters for k in sorted(again.rules)])
+        for field in (bad["sheets"][0]["fields"][0], bad["sheets"][0]["regions"][0]["fields"][0]):
+            field["generator_parameters"] = ["秘密"]
+        with self.assertRaises(ForgeError):
+            decode(bad)
+
+    def test_a_hidden_heading_hides_the_part(self):
+        p = table("姓", NAMES, False)
+        self.assertEqual("", default_rules(p, keep=False)[(p.regions[0].key, 2)].parameters)
+
+    def test_invented_parts_avoid_the_source(self):
+        for label, source, expected in (("姓", "架空0001", "見本1001"), ("名", "太郎0001", "太郎1001")):
+            p = table(label, [source] + NAMES[1:], False)
+            rules = default_rules(p)
+            rules[(p.regions[0].key, 2)] = rule_for(p.regions[0].fields[1], "name", True)
+            raw, *_ = finish(p, 12, rules)
+            self.assertEqual(expected, load_workbook(io.BytesIO(raw)).active["B2"].value)
+
+    def test_screen_name(self):
+        self.assertEqual(["氏名（姓）", "フリガナ（名）", "氏名", "数値"], [kind_name("name", ("family",)), kind_name("kana", ["given"]), kind_name("name"), kind_name("number", (1, 5, 0))])
+
+
+class WholeTableTests(unittest.TestCase):
+    """Columns of one table have to make sense next to each other."""
+    def build(self, columns, rows=30):
+        body = [[str(columns[k][i % len(columns[k])]) for k in columns] for i in N]
+        p, rules, raw, report = finish_(paste.project_from_grid(*paste.grid_from_text("\r\n".join("\t".join(r) for r in [list(columns)] + body))), rows)
+        sheet = load_workbook(io.BytesIO(raw)).active
+        self.assertEqual(list(columns), [c.value for c in sheet[1]])
+        return p, [[sheet.cell(r, c).value for r in range(2, rows + 2)] for c in range(1, len(columns) + 1)], report
+
+    def test_start_comes_before_end(self):
+        _, (shift_in, shift_out, start, due, born, joined), report = self.build({
+            "出勤": ["9:00", "13:00"], "退勤": ["17:00", "21:00"], "開始日": [f"2025/4/{i + 1}" for i in N], "期限": [f"2025/5/{i + 1}" for i in N],
+            "生年月日": [f"1990/3/{i + 1}" for i in N], "入会日": [f"2020/3/{i + 1}" for i in N]})
+        for low, high in ((shift_in, shift_out), (start, due), (born, joined), (joined, start)):
+            self.assertTrue(all(a < b for a, b in zip(low, high)))
+        self.assertTrue(all(v.year < 2015 for v in start + due + born + joined))  # Never mistaken for a current record.
+        self.assertTrue(all(v.minute % 5 == 0 for v in shift_in + shift_out))
+        again = decode(json.loads(json.dumps(report["output_schema"])))
+        self.assertEqual("08:00,11:00", again.rules[min(again.rules)].parameters)
+
+    def test_times_without_a_known_heading_are_in_the_daytime(self):
+        self.assertTrue(all(8 <= c.value.hour < 20 for c in made("時刻", [f"{i + 8}:30" for i in N], rows=30)))
+
+    def test_different_people_and_numbers(self):
+        _, (name, kana, guardian, reading, tel, fax), _ = self.build({
+            "氏名": NAMES, "フリガナ": [f"カノ {x}ラ" for x in "アイウエオカキクケコサシ"], "保護者名": NAMES[::-1], "保護者（カナ）": [f"カノ {x}ミ" for x in "アイウエオカキクケコサシ"],
+            "電話": [f"000-0000-{1000 + i}" for i in N], "FAX": [f"000-0000-{2000 + i}" for i in N]})
+        self.assertFalse(set(name) & set(guardian))
+        self.assertFalse(set(tel) & set(fax))
+        self.assertEqual(("架空 太郎0001", "カクウ タロウ0001", "架空 蓮0001", "カクウ レン0001"), (name[0], kana[0], guardian[0], reading[0]))
+
+    def test_hidden_headings_give_the_same_table_from_the_structure(self):
+        p = paste.project_from_grid([[paste.Cell(x) for x in ("氏名", "フリガナ", "保護者名")]] + [[paste.Cell(a), paste.Cell("カノ ソラ" + a[2:]), paste.Cell(b)] for a, b in zip(NAMES, NAMES[::-1])])
+        raw, report, *_ = finish(p, 5, default_rules(p, keep=False))
+        again = decode(json.loads(json.dumps(report["output_schema"])))
+        second, *_ = finish(again.project, None, again.rules, again.sheets)
+        first, second = ([[c.value for c in r] for r in load_workbook(io.BytesIO(x)).active] for x in (raw, second))
+        self.assertEqual(first, second)
+        self.assertNotEqual(first[1][0], first[1][2])
+
+    def test_expense_list_has_an_evident_heading(self):
+        p, _, _ = self.build({"日付": [f"4/{i + 1}" for i in N], "科目": ["交通費", "会議費", "消耗品費"], "摘要": [f"{x}へ移動" for x in NAMES], "支払先": [f"{x}商店" for x in NAMES], "精算済": ["済", "未"]})
+        self.assertEqual([], questions(p))
+
+    def test_marks_are_choices(self):
+        self.assertEqual("category", kind("4/3", ["○"] * 12))
+        self.assertEqual("category", kind("4/4", ["○", "×"] * 6))
+        self.assertEqual("text", kind("略号", list("abcdefghijkl")))
+
+    def test_periods_by_heading(self):
+        for label, expected in (("生年月日", "1960-01-01,1989-12-31"), ("返却期限", "2010-01-01,2014-12-31"), ("締切日", "2010-01-01,2014-12-31"), ("申込日", ""), ("End date", "2010-01-01,2014-12-31"), ("Calendar", "")):
+            with self.subTest(label=label):
+                self.assertEqual(expected, heading_period(label, "date"))
+        for label, expected in (("休憩", "00:15,02:00"), ("退勤時刻", "16:00,20:00"), ("開始", "08:00,11:00"), ("時刻", "")):
+            with self.subTest(label=label):
+                self.assertEqual(expected, heading_period(label, "time"))
+
+
+class ApprovedHeadingTests(unittest.TestCase):
+    def test_showing_a_heading_brings_its_range(self):
+        p = table("社外秘の売上", [1000 + i for i in N], False)
+        rules = default_rules(p)
+        key = (p.regions[0].key, 2)
+        self.assertEqual((False, ""), (rules[key].approved_label, rules[key].parameters))
+        q = next(q for q in questions(p) if q.key == ("risky",))
+        self.assertEqual((True, "1000,98000,0"), (lambda r: (r.approved_label, r.parameters))(answer(p, rules, q, True)[key]))
 
 
 class CollisionTests(unittest.TestCase):

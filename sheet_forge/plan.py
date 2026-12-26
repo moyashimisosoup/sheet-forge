@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from .core import ForgeError
 from .formula import validate
-from .inference import heading_range
+from .inference import heading_period, heading_range, name_part
 from .privacy import build_protected, risky_heading, standard_rules, ensure_exportable
 from .studio import Rule, build
 
@@ -39,9 +39,24 @@ def number_range(f):
     return found[:-1] + str(places) if found else ""
 
 
+def options_for(f, kind, shown):
+    """The range or the part of a name that the heading implies. A hidden heading hides these too."""
+    if not shown:
+        return ""
+    if kind in ("date", "datetime", "time"):
+        return heading_period(f.label, kind)
+    return number_range(f) if kind == "number" else name_part(f.label) if kind in ("name", "kana") else ""
+
+
 def rule_for(f, kind, shown, **options):
-    """A fresh rule for one column. A hidden heading also hides the range chosen from it."""
-    return Rule(kind, f.pattern if kind == "id" else "", shown, parameters=number_range(f) if shown and kind == "number" else "", **options)
+    """A fresh rule for one column."""
+    return Rule(kind, f.pattern if kind == "id" else "", shown, parameters=options_for(f, kind, shown), **options)
+
+
+def kind_name(kind, parameters=()):
+    """What the screen calls a column's content."""
+    part = {"family": "（姓）", "given": "（名）"}.get(parameters[0], "") if kind in ("name", "kana") and parameters else ""
+    return KIND_NAMES[kind] + part
 
 
 def default_rules(project, keep=True):
@@ -117,7 +132,7 @@ def answer(project, rules, question, value):
     elif kind == "risky":
         for key, f in fields.items():
             if f.label and risky_heading(f.label):
-                rules[key] = replace(rules[key], approved_label=bool(value))
+                rules[key] = replace(rules[key], approved_label=bool(value), parameters=rules[key].parameters or options_for(f, rules[key].kind, bool(value)))
     elif kind == "formula":
         for key, f in fields.items():
             if f.formula_template:
