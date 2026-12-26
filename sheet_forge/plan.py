@@ -26,6 +26,7 @@ class Question:
     title: str
     detail: str
     choices: tuple  # ((button text, value), ...); the first is the suggested answer
+    place: tuple = ()  # (table key,) or (table key, column) to show while asking
 
 
 def short(label, limit=28):
@@ -124,17 +125,17 @@ def questions(project, answered=()):
         if r.header_doubt:
             names = "、".join(short(f.label, 12) for f in r.fields[:4] if f.label)
             found.append(Question(("header", r.key), "1行目は項目名（見出し）ですか？", f"「{names}」" + ("など" if len(r.fields) > 4 else ""),
-                                  (("いいえ、データです", False), ("はい、項目名です", True))))
+                                  (("いいえ、データです", False), ("はい、項目名です", True)), (r.key,)))
     risky = [(r.key, f) for r in project.regions if not r.header_doubt for f in r.fields if f.label and risky_heading(f.label)]
     if risky:
         names = "、".join(short(f.label, 14) for _, f in risky[:4])
         found.append(Question(("risky",), "組織内だけで使う項目名はありますか？", f"「{names}」は、ひとまず隠しています。",
-                              (("隠したままにする", False), ("見せても問題ない", True))))
+                              (("隠したままにする", False), ("見せても問題ない", True)), (risky[0][0], risky[0][1].column)))
     formulas = [(r, f) for r in project.regions for f in r.fields if f.formula_template]
     if formulas:
         shown = "　".join(f"{short(f.label or '計算列', 12)}：{short(f.formula_template[1], 34)}" for _, f in formulas[:3])
         found.append(Question(("formula",), "計算式も残しますか？", shown,
-                              (("数値だけにする", False), ("計算式を残す", True))))
+                              (("数値だけにする", False), ("計算式を残す", True)), (formulas[0][0].key, formulas[0][1].column)))
     for r in project.regions:
         if r.header_doubt and ("header", r.key) not in answered:
             continue  # Settle the heading row first, or the next question would quote a record.
@@ -149,7 +150,7 @@ def questions(project, answered=()):
                 else:
                     choices = tuple((ASK.get(k, KIND_NAMES[k]), k) for k in f.options)
                     title = f"{name}には何が入りますか？"
-                found.append(Question(("kind", r.key, f.column), title, "", choices))
+                found.append(Question(("kind", r.key, f.column), title, "", choices, (r.key, f.column)))
     return [q for q in found if q.key not in answered]
 
 

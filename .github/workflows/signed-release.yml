@@ -63,13 +63,17 @@ jobs:
         run: |
           python tools/build_files.py icon app.ico
           if($LASTEXITCODE -ne 0){throw 'Icon failed'}
-          python -m PyInstaller --noconfirm --clean --windowed --onedir --icon app.ico --name SheetForge run_sheet_forge.py
+          python tools/build_files.py details app-details.txt SheetForge
+          if($LASTEXITCODE -ne 0){throw 'Details failed'}
+          python tools/build_files.py details launcher-details.txt SheetForgeLauncher
+          if($LASTEXITCODE -ne 0){throw 'Details failed'}
+          python -m PyInstaller --noconfirm --clean --windowed --onedir --icon app.ico --version-file app-details.txt --name SheetForge run_sheet_forge.py
           if($LASTEXITCODE -ne 0){throw 'Build failed'}
           python tools/build_files.py trim dist/SheetForge
           if($LASTEXITCODE -ne 0){throw 'Trim failed'}
           python tools/build_files.py notices dist/SheetForge/THIRD_PARTY_NOTICES.txt
           if($LASTEXITCODE -ne 0){throw 'Notices failed'}
-          python -m PyInstaller --noconfirm --clean --windowed --onefile --icon app.ico --name SheetForgeLauncher --distpath launcher-dist --workpath launcher-build run_launcher.py
+          python -m PyInstaller --noconfirm --clean --windowed --onefile --icon app.ico --version-file launcher-details.txt --name SheetForgeLauncher --distpath launcher-dist --workpath launcher-build run_launcher.py
           if($LASTEXITCODE -ne 0){throw 'Launcher build failed'}
       - name: Sign app, launcher, setup and uninstaller
         shell: pwsh

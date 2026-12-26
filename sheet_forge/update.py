@@ -23,6 +23,21 @@ LIMIT = 160 * 1024 * 1024
 class UpdateError(ValueError):
     pass
 
+
+class SpaceError(UpdateError):
+    """Too little room on the drive. ``need`` is in bytes."""
+
+    def __init__(self, need):
+        super().__init__("Insufficient disk space")
+        self.need = need
+
+
+def require_space(folder, size):
+    """Room for the archive, the extracted Setup and a margin, so that an update never fills the drive."""
+    need = size * 3 + 32 * 1024 * 1024
+    if shutil.disk_usage(folder).free < need:
+        raise SpaceError(need)
+
 def version_tuple(s):
     if not isinstance(s,str) or not re.fullmatch(r"(?:0|[1-9][0-9]?)(?:\.(?:0|[1-9][0-9]?)){2}",s,re.ASCII):
         raise UpdateError("Invalid version")

@@ -10,6 +10,25 @@ from . import update, private_feed, evaluation_feed
 from .version import VERSION, TRUSTED_SIGNER_SHA256
 
 
+def twice(call, wait=2):
+    """A single dropped connection should not end an update. Every check runs again in full."""
+    try:
+        return call()
+    except update.SpaceError:
+        raise
+    except Exception:
+        time.sleep(wait)
+        return call()
+
+
+def reason(error, other):
+    """What the user can act on. A full drive needs a different answer from a dropped connection."""
+    if isinstance(error, update.SpaceError):
+        drive = os.path.splitdrive(str(update.inbox()))[0]
+        return f"{drive}ドライブの空きが足りません。{-(-error.need // 2**20)}MB以上の空きを作ってから、もう一度お試しください。"
+    return other
+
+
 class UpdateActions:
     """Mixin for StudioApp. Expects root, project, status, input_busy and update_btn."""
 
@@ -28,7 +47,7 @@ class UpdateActions:
         target=evaluation_feed.RUNS_URL if url is None else url
         if target!=evaluation_feed.RUNS_URL and not target.startswith("https://github.com/"+private_feed.REPO+"/actions/runs/"):
             return
-        if not messagebox.askyesno("配布ページ","ブラウザーでPrivate GitHubの配布ページを開きます。moyashimisosoupでログインしてください。評価版は手動でSetupを実行します。よろしいですか？"):return
+        if not messagebox.askyesno("配布ページ","ブラウザーで配布ページ（GitHub）を開きます。非公開のページなので、moyashimisosoupでログインしてください。開きますか？"):return
         try:
             if not webbrowser.open(target,new=2):raise RuntimeError()
         except Exception:messagebox.showerror("更新","ブラウザーを開けませんでした。")
@@ -40,14 +59,14 @@ class UpdateActions:
         if not automatic and not self.online_check.get():
             if not messagebox.askyesno("更新通信","GitHub CLIにあるmoyashimisosoupのログインを使って、配布元に新しい版があるかを問い合わせます。ログイン情報は保存しません。表の内容も送りません。確認しますか？"): return
         self.update_busy=True
-        self.status.set("オンライン更新を確認しています…")
+        self.status.set("新しい版があるかを確認しています…")
         q=queue.Queue()
         def worker():
             try:
                 # Unsigned evaluation builds cannot apply signed updates until a pin is installed.
-                candidate=private_feed.check() if TRUSTED_SIGNER_SHA256 else None
+                candidate=twice(private_feed.check) if TRUSTED_SIGNER_SHA256 else None
                 if candidate is not None:q.put((True,candidate))
-                else:q.put((True,evaluation_feed.check()))
+                else:q.put((True,twice(evaluation_feed.check)))
             except Exception:q.put((False,None))
         def poll():
             try:ok,c=q.get_nowait()
@@ -62,21 +81,21 @@ class UpdateActions:
             self.online_candidate=c
             if c is None:
                 self.update_btn.configure(text="更新を確認")
-                self.status.set("確認範囲に新しい配布版はありません。")
-                if not automatic:messagebox.showinfo("最新版の確認",f"現在 v{VERSION}。確認範囲内に新しい配布版はありません。")
+                self.status.set("新しい版はありません。")
+                if not automatic:messagebox.showinfo("最新版の確認",f"新しい版はありません。いま使っているのは v{VERSION} です。")
                 return
-            self.status.set(f"更新候補 {c.version} が見つかりました。")
+            self.status.set(f"新しい版 v{c.version} があります。")
             self.update_btn.configure(text=f"v{c.version} に更新できます")
             if automatic:return
             if isinstance(c,evaluation_feed.Evaluation):
-                if messagebox.askyesno("評価版の更新",f"v{c.version} をアプリ内で取得し、配布ハッシュを確認しますか？\n\n未署名評価版のため、インストールは取得後にご自身で行います。"):
+                if messagebox.askyesno("新しい版",f"新しい版 v{c.version} があります。ダウンロードしますか？\n\n配布元のファイルと同じかどうかは、自動で確かめます。インストールは、ダウンロードのあとにご自身で行います。"):
                     self.download_evaluation(c)
                 return
             if not update.installed():
-                messagebox.showinfo("更新","インストール済みの現行版から署名付き更新を適用してください。");return
+                messagebox.showinfo("更新","更新は、インストールしたSheet Forgeから行ってください。");return
             if not TRUSTED_SIGNER_SHA256:
-                messagebox.showwarning("更新保留","署名の信頼設定が未整備です。更新の取得・適用は保留します。");return
-            if messagebox.askyesno("更新確認",f"v{c.version} を取得し署名を確認して更新しますか？"):
+                messagebox.showwarning("更新","この版では、署名付きの更新を使えません。");return
+            if messagebox.askyesno("更新",f"v{c.version} に更新しますか？\n\nダウンロードして署名を確かめたあと、アプリを閉じて更新を始めます。"):
                 self.download_online(c)
         threading.Thread(target=worker,daemon=True).start()
         self.root.after(100,poll)
@@ -85,11 +104,11 @@ class UpdateActions:
         if self.project is not None or self.update_busy or self.input_busy or not isinstance(c,evaluation_feed.Evaluation):return
         self.update_busy=True
         q=queue.Queue()
-        self.status.set("評価版を取得・検証しています…")
-        self.update_btn.configure(text="取得・検証中…",state="disabled")
+        self.status.set(f"v{c.version} をダウンロードしています…")
+        self.update_btn.configure(text="ダウンロード中…",state="disabled")
         def worker():
-            try:q.put((True,evaluation_feed.download(c)))
-            except Exception:q.put((False,None))
+            try:q.put((True,twice(lambda:evaluation_feed.download(c))))
+            except Exception as exc:q.put((False,exc))
         def poll():
             try:ok,p=q.get_nowait()
             except queue.Empty:
@@ -97,13 +116,15 @@ class UpdateActions:
             self.update_busy=False
             self.update_btn.configure(text="更新を確認",state="normal")
             if ok and self.project is None:
-                self.status.set(f"v{c.version} の取得・ハッシュ確認完了。現在の版は変更していません。")
-                if messagebox.askyesno("取得完了","配布ハッシュを確認しました。未署名の評価版です。保存先を開き、組織の規則に従ってSetupを実行してください。\n\n保存先を開きますか？"):
+                self.status.set(f"v{c.version} をダウンロードしました。いま使っている版は、まだ変わっていません。")
+                if messagebox.askyesno("ダウンロードしました","配布元のファイルと同じことを確かめました。Sheet Forgeを閉じてから、保存先のSetupを実行すると更新できます。\n\n正式な署名のない評価版なので、Windowsの警告が出ることがあります。所属先の規則に従って実行してください。\n\n保存先を開きますか？"):
                     try:os.startfile(str(p.parent))
-                    except OSError:messagebox.showerror("更新","保存先を開けませんでした。更新フォルダーから確認してください。")
+                    except OSError:messagebox.showerror("更新","保存先を開けませんでした。「その他」の「ダウンロードした更新の保存先を開く」から、もう一度お試しください。")
             else:
-                self.status.set("評価版の取得に失敗しました。現在の版を維持します。")
-                if messagebox.askyesno("取得停止","取得または整合性検査に失敗しました。ブラウザーで配布ページを開きますか？"):
+                self.status.set("ダウンロードできませんでした。いま使っている版は、そのまま使えます。")
+                if isinstance(p,update.SpaceError):
+                    messagebox.showwarning("ダウンロードできませんでした",reason(p,""))
+                elif messagebox.askyesno("ダウンロードできませんでした","通信が途切れたか、配布元と同じファイルだと確かめられませんでした。\n\nブラウザーで配布ページを開きますか？"):
                     self.open_evaluation_page(c.url)
         threading.Thread(target=worker,daemon=True).start()
         self.root.after(100,poll)
@@ -112,10 +133,10 @@ class UpdateActions:
         if self.project is not None or self.update_busy or self.input_busy or not isinstance(c,private_feed.Candidate):return
         self.update_busy=True
         q=queue.Queue()
-        self.status.set("更新ファイルを取得・検証しています…")
+        self.status.set(f"v{c.version} をダウンロードしています…")
         def worker():
-            try:q.put((True,update.stage(private_feed.download(c))))
-            except Exception:q.put((False,None))
+            try:q.put((True,update.stage(twice(lambda:private_feed.download(c)))))
+            except Exception as exc:q.put((False,exc))
         def poll():
             try:ok,p=q.get_nowait()
             except queue.Empty:
@@ -125,8 +146,8 @@ class UpdateActions:
                 self.pending_update=p
                 self.root.destroy()
             else:
-                self.status.set("更新を停止しました。現在の版を維持します。")
-                messagebox.showerror("更新停止","通信、サイズ、ハッシュまたは署名を確認できませんでした。")
+                self.status.set("更新をやめました。いま使っている版は、そのまま使えます。")
+                messagebox.showerror("更新できませんでした",reason(p,"通信が途切れたか、正しい配布元のファイルだと確かめられませんでした。"))
         threading.Thread(target=worker,daemon=True).start()
         self.root.after(100,poll)
 
@@ -140,7 +161,7 @@ class UpdateActions:
         if self.project is not None:
             messagebox.showinfo("更新","作業中は更新できません。「別の表で作る」で最初の画面に戻ってください。"); return
         try: os.startfile(str(update.inbox()))
-        except Exception: messagebox.showerror("更新","更新フォルダーを開けません。")
+        except Exception: messagebox.showerror("更新","保存先を開けませんでした。")
 
     def auto_tick(self):
         if self.auto_check.get() and self.project is None and not self.update_busy and not self.input_busy:
@@ -149,7 +170,7 @@ class UpdateActions:
                     p=update.discover(update.inbox())
                     if p and p.name!=self.notified_update:
                         self.notified_update=p.name
-                        self.status.set("新しいローカル更新候補があります。更新メニューから確認してください。")
+                        self.status.set("更新フォルダーに新しい版があります。「その他」の「手元のファイルで更新する」から確認してください。")
             except Exception: pass
         if self.online_check.get() and self.project is None and not self.update_busy and not self.input_busy and (self.online_checked is None or time.monotonic()-self.online_checked>3600):
             self.online_checked=time.monotonic()
@@ -161,23 +182,26 @@ class UpdateActions:
             messagebox.showinfo("更新","作業中は更新できません。「別の表で作る」で最初の画面に戻ってください。"); return
         try:
             if not update.installed():
-                messagebox.showinfo("更新","インストール済みの現行版から使用してください。"); return
+                messagebox.showinfo("更新","更新は、インストールしたSheet Forgeから行ってください。"); return
             p=update.discover(update.inbox())
         except Exception:
-            messagebox.showerror("更新","更新フォルダーを確認できません。"); return
+            messagebox.showerror("更新","更新フォルダーを確認できませんでした。"); return
         if p is None:
-            messagebox.showinfo("更新","新しいローカル更新候補はありません。"); return
+            messagebox.showinfo("更新","更新フォルダーに新しい版はありません。"); return
         if not TRUSTED_SIGNER_SHA256:
-            messagebox.showwarning("更新保留","正式署名の信頼設定が未整備です。未署名の自動適用は行いません。"); return
-        if not messagebox.askyesno("更新確認","候補の署名と版を検証し、正常ならアプリを閉じてインストーラーを開始しますか？"):
+            messagebox.showwarning("更新","この版では、手元のファイルでの更新を使えません。"); return
+        if not messagebox.askyesno("更新","更新フォルダーにある新しい版に更新しますか？\n\n署名を確かめたあと、アプリを閉じて更新を始めます。"):
             return
         self.update_busy=True
-        dialog=tk.Toplevel(self.root)
-        dialog.title("更新の検証"); dialog.transient(self.root); dialog.grab_set()
+        dialog=self._dialog("更新")
+        dialog.unbind("<Escape>")
         dialog.protocol("WM_DELETE_WINDOW",lambda:None)
-        ttk.Label(dialog,text="署名を確認しています…",padding=20).pack()
-        progress=ttk.Progressbar(dialog,mode="indeterminate",length=240)
-        progress.pack(padx=20,pady=12);progress.start(12)
+        px=self.theme.px
+        ttk.Label(dialog,text="署名を確かめています…",style="Strong.TLabel").pack(padx=px(28),pady=(px(20),px(12)))
+        progress=ttk.Progressbar(dialog,mode="indeterminate",length=px(260))
+        progress.pack(padx=px(28),pady=(0,px(22)));progress.start(15)
+        dialog.geometry(f"+{self.root.winfo_rootx()+px(120)}+{self.root.winfo_rooty()+px(160)}")
+        dialog.deiconify();dialog.wait_visibility();dialog.grab_set()
         result=queue.Queue()
         def worker():
             try: result.put((True,update.stage(p)))
@@ -191,6 +215,6 @@ class UpdateActions:
             if ok and self.project is None:
                 self.pending_update=path
                 self.root.destroy()
-            else: messagebox.showerror("更新停止","署名、配布元またはバージョンを確認できません。現在の版を維持します。")
+            else: messagebox.showerror("更新できませんでした","署名と配布元を確かめられませんでした。いま使っている版は、そのまま使えます。")
         threading.Thread(target=worker,daemon=True).start()
         self.root.after(100,poll)

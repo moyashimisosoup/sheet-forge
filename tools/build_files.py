@@ -2,6 +2,7 @@
 
 python tools/build_files.py env       print NAME=value lines for the CI environment
 python tools/build_files.py icon OUT
+python tools/build_files.py details OUT NAME  version resource for one executable (PyInstaller --version-file)
 python tools/build_files.py notices OUT
 python tools/build_files.py trim DIR  remove Tcl's time zone files from a built app folder
 """
@@ -29,6 +30,16 @@ def next_version():
     if build >= 98:
         raise SystemExit("No room for an upgrade fixture")
     return f"{major}.{minor}.{build + 1}"
+
+
+def details(name, version=VERSION):
+    """What Windows shows under Properties > Details, and what a signed file is recognised by."""
+    numbers = tuple(map(int, version.split("."))) + (0,)
+    texts = {"CompanyName": "Sheet Forge", "FileDescription": "Sheet Forge", "FileVersion": version, "InternalName": name,
+             "OriginalFilename": name + ".exe", "ProductName": "Sheet Forge", "ProductVersion": version}
+    rows = ", ".join(f"StringStruct({k!r}, {v!r})" for k, v in texts.items())
+    return (f"VSVersionInfo(ffi=FixedFileInfo(filevers={numbers}, prodvers={numbers}, mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)), "
+            f"kids=[StringFileInfo([StringTable('041104B0', [{rows}])]), VarFileInfo([VarStruct('Translation', [0x0411, 1200])])])\n")
 
 
 def notices():
@@ -64,6 +75,8 @@ if __name__ == "__main__":
         print(f"SF_VERSION={VERSION}\nSF_RANK={rank(VERSION)}\nSF_NEXT={next_version()}\nSF_NEXT_RANK={rank(next_version())}")
     elif len(sys.argv) == 3 and sys.argv[1] == "icon":
         Path(sys.argv[2]).write_bytes(ico())
+    elif len(sys.argv) == 4 and sys.argv[1] == "details":
+        Path(sys.argv[2]).write_text(details(sys.argv[3]), encoding="utf-8")
     elif len(sys.argv) == 3 and sys.argv[1] == "notices":
         Path(sys.argv[2]).write_text(notices(), encoding="utf-8")
     elif len(sys.argv) == 3 and sys.argv[1] == "trim":
