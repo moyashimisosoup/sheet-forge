@@ -1,6 +1,8 @@
 """Opt-in authenticated GitHub release discovery/download.
 Only fixed repo, version and asset metadata. No workbook context.
-Uses existing GitHub CLI authentication, no token read by this app.
+Uses the GitHub CLI's own sign-in. The CLI may be signed in to several accounts, so for each call
+the repository owner's credential is taken from the CLI and handed back to that one CLI process.
+It is never stored, logged, shown or passed as an argument.
 """
 from __future__ import annotations
 import json
@@ -17,6 +19,8 @@ from .update import UpdateError, version_tuple, LIMIT, _safe_local, inbox, high_
 from .version import VERSION, CHANNEL
 
 REPO = "moyashimisosoup/sheet-forge"
+OWNER = REPO.split("/")[0]
+CREDENTIAL = re.compile(rb"[A-Za-z0-9_.\-]{20,1024}\Z")
 TAG = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)-evaluation\Z",re.ASCII)
 
 @dataclass(frozen=True)
@@ -44,9 +48,22 @@ def _environment():
     env.update(GH_HOST="github.com",GH_PROMPT_DISABLED="1",GH_NO_UPDATE_NOTIFIER="1",GH_NO_EXTENSION_UPDATE_NOTIFIER="1",GH_PAGER="")
     return env
 
+def _signed_in(cli, cwd):
+    """Environment for one CLI call as the repository owner, or as the CLI's default account without that sign-in."""
+    env=_environment()
+    try:
+        p=subprocess.run([str(cli),"auth","token","--hostname","github.com","--user",OWNER],cwd=str(cwd),env=env,
+                         stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=12,
+                         creationflags=0x08000000)
+    except (OSError,subprocess.TimeoutExpired):
+        return env
+    credential=p.stdout.strip()
+    if p.returncode==0 and CREDENTIAL.fullmatch(credential): env["GH_TOKEN"]=credential.decode("ascii")
+    return env
+
 def _run(args, cwd, timeout=30):
     cli=cli_path()
-    env=_environment()
+    env=_signed_in(cli,cwd)
     try:
         p=subprocess.run([str(cli),*args],cwd=str(cwd),env=env,stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=timeout,
@@ -134,7 +151,7 @@ def _run_binary(args, cwd, dest, size, timeout=180):
     cli=cli_path()
     error=[]
     with dest.open("xb") as out:
-        with subprocess.Popen([str(cli),*args],cwd=str(cwd),env=_environment(),
+        with subprocess.Popen([str(cli),*args],cwd=str(cwd),env=_signed_in(cli,cwd),
                               stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL,creationflags=0x08000000) as proc:
             def copy():

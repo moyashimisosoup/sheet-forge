@@ -14,7 +14,7 @@ class UpdateActions:
     """Mixin for StudioApp. Expects root, project, status, input_busy and update_btn."""
 
     def change_online(self):
-        if self.online_check.get() and not messagebox.askyesno("更新通信","起動中に新しい版があるかを自動で確認します。\n\n表を開いていないときだけ、GitHub CLIのログインを使って配布元に問い合わせます。表の内容は送りません。有効にしますか？"):
+        if self.online_check.get() and not messagebox.askyesno("更新通信","起動中に新しい版があるかを自動で確認します。\n\n表を開いていないときだけ、GitHub CLIにあるmoyashimisosoupのログインを使って配布元に問い合わせます。ログイン情報は保存しません。表の内容も送りません。有効にしますか？"):
             self.online_check.set(False)
         try: update.set_online(self.online_check.get())
         except Exception:
@@ -38,7 +38,7 @@ class UpdateActions:
             if not automatic: messagebox.showinfo("更新","作業中は更新できません。「別の表で作る」で最初の画面に戻ってください。")
             return
         if not automatic and not self.online_check.get():
-            if not messagebox.askyesno("更新通信","GitHub CLIのログインを使って、配布元に新しい版があるかを問い合わせます。表の内容は送りません。確認しますか？"): return
+            if not messagebox.askyesno("更新通信","GitHub CLIにあるmoyashimisosoupのログインを使って、配布元に新しい版があるかを問い合わせます。ログイン情報は保存しません。表の内容も送りません。確認しますか？"): return
         self.update_busy=True
         self.status.set("オンライン更新を確認しています…")
         q=queue.Queue()
@@ -55,8 +55,8 @@ class UpdateActions:
                 self.root.after(100,poll);return
             self.update_busy=False
             if not ok:
-                self.status.set("自動確認不可。GitHub CLIの導入・認証を確認してください。")
-                if not automatic and messagebox.askyesno("最新版の確認","GitHub CLIで確認できませんでした。ブラウザーで配布ページを確認しますか？"):
+                self.status.set("更新を確認できませんでした。通信と、GitHub CLIのログインを確かめてください。")
+                if not automatic and messagebox.askyesno("最新版の確認","新しい版があるかを確認できませんでした。GitHub CLIにmoyashimisosoupでログインしているかを確かめてください。\n\nブラウザーで配布ページを開きますか？"):
                     self.open_evaluation_page()
                 return
             self.online_candidate=c
