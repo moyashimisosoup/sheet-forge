@@ -32,6 +32,7 @@
 - `tools/msix.py`: ビルドしたアプリからMSIXの中身を作る。
 - `installer/pack-msix.ps1`: 中身とアイコンの索引をまとめ、署名前のMSIXを作る。製品IDの3つの値を渡せば、提出用も同じ手順で作れる。
 - `docs/store/`: 掲載文とプライバシーポリシーの下書き。
+- `tools/store_shots.py`: 掲載用の画像を、内蔵の架空の見本から作る。
 - 評価版の表示は `sheet_forge/version.py` の `CHANNEL` だけで切り替わる。
 - `installer/verify_msix.ps1`: CIの使い捨て環境だけで、一時的な証明書で署名し、導入、パッケージ内の自己検査、スタートメニューからの起動、削除を確かめる。
 - Storeから入れたアプリは、自分では更新を確認せず、配布元とも通信しない。更新はStoreが行う。
