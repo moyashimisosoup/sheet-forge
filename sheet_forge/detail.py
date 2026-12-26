@@ -9,6 +9,7 @@ from .plan import KIND_NAMES, default_rules, keep_formula, kind_name, options_fo
 from .privacy import notices, risks
 from .studio import Rule, load_project, scan_layouts
 
+PLANNED = ("name", "kana", "address", "derived")
 REVERSE = {v: k for k, v in KIND_NAMES.items()}
 ROLES = {"row": "行の順番でそろえる", "primary": "主キー", "foreign": "参照キー"}
 MODES = {"標準": "項目名と並びを残し、中身を架空のデータに入れ替えます。",
@@ -187,6 +188,11 @@ class DetailSettings:
             self.choose_field()
         self.render_source()
 
+    @staticmethod
+    def typed(rule):
+        """The range as the user may edit it. The part of a name or the columns of a total follow from the table."""
+        return "" if rule.kind in PLANNED else rule.parameters
+
     def choose_field(self, event=None):
         if not self.active or not self.table.selection():
             return
@@ -199,7 +205,7 @@ class DetailSettings:
         self.category_count.set(str(rule.category_count or f.category_count))
         self.role.set(ROLES[rule.link_role])
         self.blank_every.set(str(rule.blank_every))
-        self.parameters.set(rule.parameters)
+        self.parameters.set(self.typed(rule))
 
     def field(self, column):
         return next(f for f in self.active.fields if f.column == column)
@@ -221,7 +227,7 @@ class DetailSettings:
         basic, detail, ids = (ttk.Frame(tabs, padding=px(14)) for _ in range(3))
         for frame, text in ((basic, "基本"), (detail, "値の範囲・空欄"), (ids, "ID・表のつながり")):
             tabs.add(frame, text=text)
-        kinds = [k for k in KIND_NAMES if (k != "formula" or all(f.formula_template for f in chosen)) and (k != "retain" or self.mode.get() == "カスタム")]
+        kinds = [k for k in KIND_NAMES if (k != "formula" or all(f.formula_template for f in chosen)) and (k != "derived" or all(f.derived for f in chosen)) and (k != "retain" or self.mode.get() == "カスタム")]
         ttk.Label(basic, text="入れるデータ").grid(row=0, column=0, sticky="w", pady=px(4), padx=pad(0, 12))
         first = ttk.Combobox(basic, state="readonly", textvariable=self.kind, values=[KIND_NAMES[k] for k in kinds], width=24, height=20)
         first.grid(row=0, column=1, sticky="ew")
@@ -233,7 +239,7 @@ class DetailSettings:
             ttk.Spinbox(detail, from_=lo, to=hi, textvariable=var, width=8).grid(row=row, column=1, sticky="w")
         ttk.Label(detail, text="値の範囲").grid(row=2, column=0, sticky="w", pady=px(4))
         ttk.Entry(detail, textvariable=self.parameters, width=28).grid(row=2, column=1, sticky="ew")
-        ttk.Label(detail, text="数値：最小,最大,小数の桁数（例 0,100,0）\n日付：開始日,終了日（例 2025-04-01,2026-03-31）\n時刻：開始,終了（例 09:00,17:30）\n合計式：足す列（例 A,B）", style="Hint.TLabel").grid(row=3, column=0, columnspan=2, sticky="w", pady=px(8))
+        ttk.Label(detail, text="数値：最小,最大,小数の桁数（例 0,100,0）\n日付：開始日,終了日（例 2025-04-01,2026-03-31）\n時刻：開始,終了（例 09:00,17:30）\n日時：日付と時刻の範囲を続ける（例 2025-04-01,2026-03-31,09:00,17:30）\n合計式：足す列（例 A,B）", style="Hint.TLabel").grid(row=3, column=0, columnspan=2, sticky="w", pady=px(8))
         for row, label, var in ((0, "ID形式（D＝数字、U・L＝英字）", self.pattern), (1, "同じIDを使う列どうしのグループ名", self.link)):
             ttk.Label(ids, text=label).grid(row=row, column=0, sticky="w", pady=px(4), padx=pad(0, 12))
             ttk.Entry(ids, textvariable=var, width=20).grid(row=row, column=1, sticky="ew")
@@ -284,7 +290,7 @@ class DetailSettings:
         role = next(key for key, text in ROLES.items() if text == self.role.get())
         # A range left as it was belongs to the old kind of data; the heading may suggest one for the new kind.
         old, entered = self.rule_of(self.active, f), self.parameters.get().strip()
-        follow = k in ("name", "kana") or (k != old.kind and entered == old.parameters)
+        follow = k in PLANNED or (k != old.kind and entered == self.typed(old))
         rule = Rule(k, self.pattern.get().strip() if k == "id" else "", self.keep.get(), self.link.get().strip() if k == "id" else "", count,
                     role if k == "id" else "row", blank, k == "retain", entered if k in {"number", "date", "datetime", "time", "sum"} else "", k == "formula")
         for column in selected:

@@ -494,9 +494,10 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
             if label.startswith("Field_"):
                 label = "（項目名を隠しています）"
             texts = [label, kind_name(f["kind"], f["generator_parameters"]) + " ▾"] + [row[n] for row in rows[:12]]
-            view.heading(key, text=label, anchor="e" if f["kind"] == "number" else "w")
+            side = "e" if f["kind"] in ("number", "derived") else "w"
+            view.heading(key, text=label, anchor=side)
             width = max(px(90), min(px(240), max(map(measure, texts)) + px(26)))
-            view.column(key, width=width, minwidth=width, stretch=True, anchor="e" if f["kind"] == "number" else "w")
+            view.column(key, width=width, minwidth=width, stretch=True, anchor=side)
         view.insert("", "end", tags=("kinds",), values=[kind_name(f["kind"], f["generator_parameters"]) + ("" if protected else " ▾") for f in region["fields"]])
         for row in rows:
             view.insert("", "end", values=row)
@@ -527,7 +528,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         menu.add_command(label="この列に入れるデータ", state="disabled")
         chosen = tk.StringVar(menu, rule.kind)
         menu.chosen = chosen
-        kinds = list(MENU_KINDS) + (["formula"] if f.formula_template else [])
+        kinds = list(MENU_KINDS) + (["formula"] if f.formula_template else []) + (["derived"] if f.derived and rule.approved_label else [])
         for kind in kinds + ([rule.kind] if rule.kind not in kinds else []):
             menu.add_radiobutton(label=KIND_NAMES[kind], variable=chosen, value=kind, command=lambda k=kind: self.set_kind(r, f, k))
         menu.add_separator()

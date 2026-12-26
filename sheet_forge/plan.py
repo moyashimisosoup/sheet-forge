@@ -6,15 +6,16 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from .core import ForgeError
 from .formula import validate
-from .inference import heading_period, heading_range, name_part
+from .inference import address_part, heading_period, heading_range, name_part
 from .privacy import build_protected, risky_heading, standard_rules, ensure_exportable
+from .generators import parameters
 from .studio import Rule, build
 
 KIND_NAMES = {
     "name": "氏名", "kana": "フリガナ", "email": "メール", "phone": "電話番号", "address": "住所", "postal": "郵便番号",
     "id": "ID・番号", "serial": "連番（1から）", "category": "選択肢", "number": "数値", "date": "日付", "datetime": "日時", "time": "時刻",
     "bool": "はい／いいえ（真偽値）", "text": "自由な文章", "sum": "合計式（合成列）", "formula": "元の計算式を残す", "retain": "元の値を残す（要承認）",
-    "blank": "空欄にする", "remove": "この列を除く"}
+    "derived": "ほかの列から計算", "blank": "空欄にする", "remove": "この列を除く"}
 ASK = {"name": "人の名前", "phone": "電話番号", "email": "メールアドレス", "postal": "郵便番号", "id": "ID・番号", "number": "数値", "text": "ふつうの文章", "address": "住所"}
 OFFSET_KINDS = {"name", "kana", "email", "phone", "address", "postal", "text"}
 
@@ -40,7 +41,11 @@ def number_range(f):
 
 
 def options_for(f, kind, shown):
-    """The range or the part of a name that the heading implies. A hidden heading hides these too."""
+    """The range, or the part of a name or address, that the heading implies. A hidden heading hides these too."""
+    if kind == "derived":
+        return f.derived
+    if kind == "address" and shown:
+        return address_part(f.label)
     if not shown:
         return ""
     if kind in ("date", "datetime", "time"):
@@ -53,10 +58,38 @@ def rule_for(f, kind, shown, **options):
     return Rule(kind, f.pattern if kind == "id" else "", shown, parameters=options_for(f, kind, shown), **options)
 
 
+PARTS = {"family": "（姓）", "given": "（名）", "prefecture": "（都道府県）", "city": "（市区町村）", "street": "（番地）", "building": "（建物）"}
+RESULTS = {"sum": "ほかの列の合計", "average": "ほかの列の平均", "product": "ほかの列の掛け算", "difference": "ほかの列の差"}
+
+
 def kind_name(kind, parameters=()):
     """What the screen calls a column's content."""
-    part = {"family": "（姓）", "given": "（名）"}.get(parameters[0], "") if kind in ("name", "kana") and parameters else ""
-    return KIND_NAMES[kind] + part
+    first = parameters[0].split(",")[0] if parameters and isinstance(parameters[0], str) else ""
+    if kind == "derived":
+        return RESULTS.get(first, KIND_NAMES[kind])
+    return KIND_NAMES[kind] + (PARTS.get(first, "") if kind in ("name", "kana", "address") else "")
+
+
+def settle(project, rules):
+    """A total becomes an ordinary number when its heading is hidden or an operand is no longer a number."""
+    rules = dict(rules)
+    waiting = True
+    while waiting:
+        waiting = False
+        for r in project.regions:
+            for f in r.fields:
+                rule = rules.get((r.key, f.column))
+                if rule and rule.kind == "derived":
+                    operands = [rules.get((r.key, c)) for c in parameters("derived", rule.parameters)[1:]]
+                    if not rule.approved_label or not all(o and o.kind in ("number", "derived") for o in operands):
+                        rules[(r.key, f.column)] = replace(rule_for(f, "number", rule.approved_label), blank_every=rule.blank_every)
+                        waiting = True
+    return rules
+
+
+def natural(f, shown):
+    """The kind to start with: a total follows from its columns, as long as its heading says that it is one."""
+    return "derived" if shown and f.derived and f.kind == "number" else f.kind
 
 
 def default_rules(project, keep=True):
@@ -65,7 +98,7 @@ def default_rules(project, keep=True):
     for r in project.regions:
         for f in r.fields:
             shown = keep and bool(f.label) and not r.header_doubt and not risky_heading(f.label)
-            rules[(r.key, f.column)] = rule_for(f, f.kind, shown)
+            rules[(r.key, f.column)] = rule_for(f, natural(f, shown), shown)
     return rules
 
 
@@ -128,7 +161,8 @@ def answer(project, rules, question, value):
     if kind == "header":
         for key, f in fields.items():
             if key[0] == question.key[1]:
-                rules[key] = rule_for(f, rules[key].kind, bool(value and f.label and not risky_heading(f.label)))
+                shown = bool(value and f.label and not risky_heading(f.label))
+                rules[key] = rule_for(f, natural(f, shown) if rules[key].kind in (f.kind, "derived") else rules[key].kind, shown)
     elif kind == "risky":
         for key, f in fields.items():
             if f.label and risky_heading(f.label):
@@ -155,7 +189,7 @@ def finish(project, rows, rules, sheets=(), *, mode="標準", coordinates=True, 
         return raw, report, rules, []
     if mode == "標準":
         standard_rules(project, rules)
-    rules, sheets, notes, push = dict(rules), set(sheets), [], False
+    rules, sheets, notes, push = settle(project, rules), set(sheets), [], False
     fields = {(r.key, f.column): (r, f) for r in project.regions for f in r.fields}
     for _ in range(300):
         try:

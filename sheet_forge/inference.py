@@ -31,7 +31,7 @@ NOT_HINT = ("カナダ", "ip address", "mac address")
 ENGLISH_NAME = re.compile(r"(?:(?:full|first|last|family|given|middle|student|customer|employee|member|staff|teacher|contact|your)[ _-]?)*name\Z|surname\Z")
 # Headings that are a person's name only when they stand alone ("生徒会" and "職員室" are not).
 PERSON_ALONE = frozenset(("姓", "名", "氏", "苗字", "名字", "生徒", "児童", "園児", "学生", "職員", "社員", "従業員", "教員", "教師", "講師", "担任", "患者",
-                          "利用者", "受講者", "受験者", "選手", "部員", "会員", "作成者", "承認者", "登録者", "発表者"))
+                          "利用者", "customer", "student", "teacher", "guardian", "employee", "受講者", "受験者", "選手", "部員", "会員", "作成者", "承認者", "登録者", "発表者"))
 PERSON_NAME = re.compile(r"(?:生徒|児童|園児|学生|職員|社員|従業員|教員|教師|先生|講師|担任|会員|患者|利用者|受講者|受験者|選手|部員|メンバー|スタッフ|担当者|保護者|代表者|責任者"
                          r"|記入者|申請者|申込者|参加者|作成者|承認者|登録者|名義人|本人|子ども|子供)の?名\Z")
 # A name split over two columns. Checked only on columns that hold names.
@@ -92,6 +92,16 @@ def name_part(label):
     return ""
 
 
+ADDRESS = (("prefecture", re.compile(r"\A(?:都道)?府県名?\Z")), ("city", re.compile(r"\A市区?町村名?\Z|\A市区郡?名?\Z")),
+           ("street", re.compile(r"(?:番地|丁目|町名|町域)\Z")), ("building", re.compile(r"(?:建物|ビル|マンション|アパート)名?\Z|住所[ _-]?2\Z|(?<![a-z])address[ _-]?(?:line[ _-]?)?2\Z")))
+
+
+def address_part(label):
+    """Which part of an address split over several columns the heading names, else ""."""
+    text = bare(label)
+    return next((part for part, pattern in ADDRESS if pattern.search(text)), "")
+
+
 def whose(label):
     """What is left of a name's heading without the words for a name: "保護者" of both "保護者名" and "保護者（カナ）"."""
     text = re.sub(r"[\s()\[\]_・-]", " ", READING.sub("", normal(label)))
@@ -115,12 +125,17 @@ RANGES = tuple((re.compile(pattern), value) for pattern, value in (
     (r"人口|世帯数|(?:来場|来館|訪問|利用)者数|(?:アクセス|閲覧|再生|表示|歩)数|ポイント", "100,50000,0"),
     (r"(?<![a-z])score(?![a-z])", "0,100,0"),
     (r"(?<![a-z])age(?![a-z])", "18,79,0"),
-    (r"(?<![a-z])(?:price|amount|fee|cost|salary|sales)(?![a-z])", "1000,98000,0"),
+    (r"(?<![a-z])price(?![a-z])", "100,9800,0"),
+    (r"(?<![a-z])(?:amount|fee|cost|salary|sales)(?![a-z])", "1000,98000,0"),
+    (r"体温", "35,38,1"),
+    (r"最高血圧|収縮期", "100,150,0"),
+    (r"最低血圧|拡張期", "55,95,0"),
+    (r"脈拍|心拍", "55,100,0"),
     (r"(?<![a-z])(?:qty|quantity|count)(?![a-z])", "1,60,0"),
     (r"年齢|年令", "18,79,0"),
     (r"満足度|評価(?![額損益])|5段階", "1,5,0"),
     (r"単価|価格|定価|値段", "100,9800,0"),
-    (r"金額|料金|売上|費用|会費|請求|給与|予算|残高|保険料|額\Z|(?<!消)費\Z|(?<![資材試原飲肥塗])料\Z", "1000,98000,0"),
+    (r"金額|料金|売上|費用|会費|請求|給与|予算|残[高額]|差引|収入|支出|手当|保険料|税額?\Z|額\Z|(?<!消)費\Z|(?<![資材試原飲肥塗])料\Z", "1000,98000,0"),
     (r"(?<![拠地観要視論焦起終時頂交利難弱欠])点(?![検灯滴字線在呼])|国語|数学|算数|英語|理科|社会(?!人)|スコア", "0,100,0"),
     (r"数量|在庫|(?<![係指変関])数\Z", "1,60,0"),
     (r"身長", "145,190,0"),
@@ -140,12 +155,12 @@ def heading_range(label):
 # Born, joined, anything else (2000 to 2009), due: one row reads in this order, and no year looks like a current record.
 PERIODS = tuple((re.compile(pattern), value) for pattern, value in (
     (r"生年月日|誕生日|(?<![a-z])(?:birth[a-z]*|dob)(?![a-z])", "1960-01-01,1989-12-31"),
-    (r"期限|締め?切|〆切|終了|返却|満了|完了|卒業|退[会社職院]|解約|まで\Z|(?<![a-z])(?:due|end|deadline)(?![a-z])", "2010-01-01,2014-12-31"),
+    (r"期限|締め?切|〆切|終了|返却|満了|完了|卒業|退[会社職院]|解約|納[期品]|発送|出荷|到着|入金|支払[予日]|次回|廃棄|まで\Z|(?<![a-z])(?:due|end|deadline|ship[a-z]*|deliver[a-z]*)(?![a-z])", "2010-01-01,2014-12-31"),
     (r"入[会社学]|採用|着任|設立|開設|(?<![a-z])(?:joined|hired)(?![a-z])", "1990-01-01,1999-12-31"),
 ))
 CLOCKS = tuple((re.compile(pattern), value) for pattern, value in (
     (r"休憩|残業|所要|遅刻|早退|延長", "00:15,02:00"),
-    (r"実働|(?:勤務|労働|利用|学習)時間", "04:00,08:00"),
+    (r"実働|(?:勤務|労働|利用|学習|滞在)時間", "04:00,08:00"),
     (r"終了|終業|退[勤社室館]|閉[店館場]|帰|まで\Z|(?<![a-z])(?:end|finish|out)(?![a-z])", "16:00,20:00"),
     (r"開始|始業|出[勤社]|入[室館場]|開[店館場演]|登校|から\Z|(?<![a-z])(?:start|begin|in)(?![a-z])", "08:00,11:00"),
 ))
@@ -154,6 +169,9 @@ CLOCKS = tuple((re.compile(pattern), value) for pattern, value in (
 def heading_period(label, kind):
     """A range of dates or times by heading alone, like heading_range."""
     text = bare(label)
+    if kind == "datetime" and not any(pattern.search(text) for pattern, _ in PERIODS):
+        hours = heading_period(label, "time")
+        return "2000-01-01,2009-12-31," + hours if hours else ""
     return next((value for pattern, value in (CLOCKS if kind == "time" else PERIODS) if pattern.search(text)), "")
 
 
@@ -317,6 +335,8 @@ def _text(label, values, shape):
         return "phone", ("phone", "email", "text")
     if said in ("name", "kana") and not _choices(values):
         return said, ()
+    if said in ("", "address") and address_part(label):
+        return "address", ()
     if name_part(label) and share(fold, lambda v: len(v) <= 20 and not digits(v)) >= 0.8:
         return said if said == "kana" else "name", ()  # The same family name may well repeat.
     if said == "address" and not _choices(values):
