@@ -45,7 +45,9 @@ def varied(kind,n,parsed,salt=0):
         jp=("太郎","花子","葵","蓮","結衣","陽","凛","湊")
         ka=("タロウ","ハナコ","アオイ","レン","ユイ","ハル","リン","ミナト")
         i=(n-1)%len(jp)
-        return f"架空 {jp[i]}{n:04d}" if kind=="name" else f"カクウ {ka[i]}{n:04d}"
+        # Numbers above 1000 are only used to get away from source text: change the fixed part too.
+        if kind=="name":return f"{'見本' if n>1000 else '架空'} {jp[i]}{n:04d}"
+        return f"{'ミホン' if n>1000 else 'カクウ'} {ka[i]}{n:04d}"
     if kind=="address":
-        return f"架空県見本市サンプル町{(n-1)%9+1}丁目{n}番"
+        return f"{'例示県架空市見本町' if n>1000 else '架空県見本市サンプル町'}{(n-1)%9+1}丁目{n}番"
     raise ValueError("Unsupported preset")

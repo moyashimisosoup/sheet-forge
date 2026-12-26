@@ -3,8 +3,10 @@
 python tools/build_files.py env       print NAME=value lines for the CI environment
 python tools/build_files.py icon OUT
 python tools/build_files.py notices OUT
+python tools/build_files.py trim DIR  remove Tcl's time zone files from a built app folder
 """
 import importlib.metadata as metadata
+import shutil
 import sys
 import tkinter
 from pathlib import Path
@@ -49,6 +51,14 @@ def notices():
     return "\n\n".join(parts)
 
 
+def trim(folder):
+    """The app never asks Tcl for a time zone. 600 small files only slow down installing and the first start."""
+    zones = Path(folder) / "_internal" / "_tcl_data" / "tzdata"
+    if not zones.is_dir():
+        raise SystemExit("Time zone files not found")
+    shutil.rmtree(zones)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["env"]:
         print(f"SF_VERSION={VERSION}\nSF_RANK={rank(VERSION)}\nSF_NEXT={next_version()}\nSF_NEXT_RANK={rank(next_version())}")
@@ -56,5 +66,7 @@ if __name__ == "__main__":
         Path(sys.argv[2]).write_bytes(ico())
     elif len(sys.argv) == 3 and sys.argv[1] == "notices":
         Path(sys.argv[2]).write_text(notices(), encoding="utf-8")
+    elif len(sys.argv) == 3 and sys.argv[1] == "trim":
+        trim(sys.argv[2])
     else:
         raise SystemExit(__doc__)

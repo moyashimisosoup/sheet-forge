@@ -15,6 +15,10 @@ KEY=r"Software\Sheet Forge\Installer"
 VERSION_RE=re.compile(r"(?:0|[1-9][0-9]?)(?:\.(?:0|[1-9][0-9]?)){2}\Z")
 EVENT_RE=re.compile(r"Local\\SheetForge\.Ready\.[a-f0-9]{32}\Z")
 
+# The first start after installing is slow: security software reads every new file.
+PROBE_SECONDS=150
+READY_SECONDS=60
+
 def valid(v):
     return isinstance(v,str) and VERSION_RE.fullmatch(v) is not None
 
@@ -60,7 +64,7 @@ def probe(root, version, allow_legacy=False):
     try:
         p=exe_for(root,version)
         args=["--self-test"] if allow_legacy and tuple(map(int,version.split(".")))<(0,1,1) else ["--startup-probe",version]
-        r=subprocess.run([str(p),*args],cwd=str(p.parent),timeout=45)
+        r=subprocess.run([str(p),*args],cwd=str(p.parent),timeout=PROBE_SECONDS)
         return r.returncode==0
     except (OSError,ValueError,subprocess.TimeoutExpired):
         return False
@@ -102,7 +106,7 @@ def start(root, version):
     if not h: raise RuntimeError("Ready event unavailable")
     try:
         child=subprocess.Popen([str(p),"--ready-event",name],cwd=str(p.parent))
-        deadline=time.monotonic()+20
+        deadline=time.monotonic()+READY_SECONDS
         while time.monotonic()<deadline:
             if k.WaitForSingleObject(h,100)==0: return "ready"
             if child.poll() is not None:return "failed"
@@ -180,7 +184,7 @@ def main():
             write_state(PreviousVersion="")
             return 0
         if "--self-test" in sys.argv:
-            return subprocess.run([str(exe_for(root,state["Version"])),"--self-test"],cwd=str(root),timeout=60).returncode
+            return subprocess.run([str(exe_for(root,state["Version"])),"--self-test"],cwd=str(root),timeout=PROBE_SECONDS).returncode
         if state.get("PendingVersion"):
             # Interrupted installer never implicitly promotes pending files.
             pass
@@ -197,7 +201,7 @@ def main():
             ctypes.windll.user32.MessageBoxW(None,"起動できません。インストールを確認してください。","Sheet Forge",0x10)
             return 1
         if result=="timeout":
-            ctypes.windll.user32.MessageBoxW(None,"起動確認がタイムアウトしました。重複起動は行いません。","Sheet Forge",0x30)
+            ctypes.windll.user32.MessageBoxW(None,"起動に時間がかかっています。画面が開くまで、そのままお待ちください。","Sheet Forge",0x30)
         return 0
     except Exception:
         return 1

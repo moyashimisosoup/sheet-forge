@@ -116,6 +116,31 @@ class Sweep(unittest.TestCase):
                     self.assertFalse(any(m in text + fragment for m in marks))
 
 
+    def finished(self, *lines, rows=10):
+        """Both modes must produce a result that holds none of the body cells."""
+        project = paste.project_from_grid(*paste.grid_from_text("\r\n".join("\t".join(x) for x in lines)))
+        cells = {x for line in lines[1:] for x in line}
+        for mode in ("標準", "機密構造保護"):
+            raw, *_ = finish(project, rows, default_rules(project), mode=mode)
+            body = [str(c.value) for row in load_workbook(io.BytesIO(raw)).active.iter_rows(min_row=2) for c in row]
+            self.assertTrue(body)
+            self.assertEqual([], [(b, c) for b in body for c in cells if len(c) > 5 and c in b])
+        return body
+
+    def test_source_that_looks_like_dummy_data(self):
+        """Tables often hold sample entries. The fixed parts of generated values must not stop the output."""
+        for word in ("Sample", "Sample-0001", "example.com", "user0001@example.com", "000-0000", "000-0000-0001", "カクウ タロウ", "カクウ ハナコ0002",
+                     "架空 太郎0001", "架空県見本市サンプル町", "架空県見本市サンプル町1丁目1番"):
+            with self.subTest(word=word):
+                self.finished(["番号", "氏名", "フリガナ", "メール", "電話番号", "住所", "郵便番号", "備考"],
+                              *([str(i), f"架{i}", f"カ{i}", f"a{i}@b.invalid", f"000-111-{i:04d}", f"架市{i}", f"999-{i:04d}", word if i == 2 else f"メモ{i}"] for i in range(1, 9)))
+
+    def test_ids_that_contain_each_other(self):
+        for first, second in (("{:06d}", "AB-{:06d}"), ("{:06d}", "AB{:06d}"), ("S{:05d}", "S{:05d}@x"), ("AB-{:04d}", "X-AB-{:04d}")):
+            with self.subTest(second=second):
+                self.finished(["会員番号", "ログインID", "備考"], *([first.format(i), second.format(i), f"メモ{i}"] for i in range(1, 60)), rows=60)
+
+
 class Saving(unittest.TestCase):
     def test_failed_write_leaves_nothing(self):
         with tempfile.TemporaryDirectory() as folder:

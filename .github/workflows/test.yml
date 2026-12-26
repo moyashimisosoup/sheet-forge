@@ -56,6 +56,7 @@ jobs:
           python tools/build_files.py notices THIRD_PARTY_NOTICES.txt
           if($LASTEXITCODE -ne 0){throw 'Notices failed'}
       - run: python -m PyInstaller --noconfirm --clean --windowed --onedir --icon app.ico --name SheetForge run_sheet_forge.py
+      - run: python tools/build_files.py trim dist/SheetForge
       - run: Copy-Item THIRD_PARTY_NOTICES.txt dist/SheetForge/
         shell: pwsh
       - name: Verify packaged GUI with Windows outbound firewall blocked
@@ -95,6 +96,8 @@ jobs:
             $changed | Set-Content sheet_forge/version.py -Encoding utf8
             python -m PyInstaller --noconfirm --clean --windowed --onedir --icon app.ico --name SheetForge --distpath fixture-dist --workpath fixture-build run_sheet_forge.py
             if($LASTEXITCODE -ne 0){throw 'Fixture build failed'}
+            python tools/build_files.py trim fixture-dist/SheetForge
+            if($LASTEXITCODE -ne 0){throw 'Fixture trim failed'}
           } finally { $original | Set-Content sheet_forge/version.py -Encoding utf8 }
           $fixture=(Resolve-Path fixture-dist/SheetForge).Path
           $fo=(Resolve-Path setup-fixture).Path

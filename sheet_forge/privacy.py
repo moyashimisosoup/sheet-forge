@@ -47,7 +47,14 @@ def build_protected(project):
     ensure_exportable(project)
     safe=protected_project(project)
     # A separate build path, independent of all editable custom settings.
-    return build(safe,10,preserve_coordinates=False,preserve_palette=False)
+    offset=0
+    while True:
+        # Same way out as the standard mode when a dummy value contains source text.
+        rules={(r.key,f.column):Rule(f.kind,offset=offset) for r in safe.regions for f in r.fields}
+        try:return build(safe,10,rules,preserve_coordinates=False,preserve_palette=False)
+        except ForgeError as exc:
+            if exc.code!="value_collision" or offset>=8000:raise
+            offset+=1000
 
 def standard_rules(project,rules):
     for r in project.regions:

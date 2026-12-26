@@ -588,6 +588,8 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
             own_numbers[key]=own_numbers.get(key,frozenset())|f.own_numbers
             id_fields.setdefault(key,(r.key,f.column))
     offsets={}
+    # The same test as the final check: an ID may also contain a shorter ID from another column.
+    audit=TextAudit(project.sensitive | project.headings)
     for key,(pat,storage,count) in specs.items():
         if not count: offsets[key]=0;continue
         # Bound work; prefer the first contiguous sequence not containing observed IDs.
@@ -598,7 +600,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
             for n in range(1,10001+count):
                 try: value=pattern_value(pat,n)
                 except ForgeError:break
-                forbidden=int(value) in numbers if storage else _normal(value) in project.sensitive
+                forbidden=int(value) in numbers if storage else audit.matches(_normal(value))
                 run=0 if forbidden else run+1
                 if run>=count:
                     offsets[key]=n-count
@@ -768,7 +770,6 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
         if [(s.title,s.max_column) for s in check.worksheets]!=list(expected.items()):
             raise ForgeError("Output structure mismatch")
         # Exact short-text and bounded whole-source substring checks, not anonymization proof.
-        audit=TextAudit(project.sensitive | project.headings)
         source_audit=TextAudit(project.sensitive-project.heading_overlaps)
         def origin(title,row,col):
             return next((key for (t,c,top,bottom),key in origins.items() if t==title and c==col and top<=row<=bottom),None)

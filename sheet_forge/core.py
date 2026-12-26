@@ -196,6 +196,9 @@ def inspect(path: Path) -> Schema:
         raise ForgeError("Unable to inspect workbook") from None
 
 def _value(kind: str, n: int):
+    """Numbers above 1000 are only used to get away from source text, so they also use other fixed parts."""
+    if n > 1000 and kind in {"email", "phone", "text"}:
+        return {"email": f"user{n}@dummy.test", "phone": f"0000-00-{n}", "text": f"Text-{n}"}[kind]
     return {
         "name": lambda: f"架空 太郎{n:04d}",
         "kana": lambda: f"カクウ タロウ{n:04d}",

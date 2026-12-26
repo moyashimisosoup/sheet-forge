@@ -1,7 +1,7 @@
 """What to tell the user when something stops: the reason and the next step. No source text."""
-from .core import MAX_ARCHIVE, MAX_COLS, MAX_ROWS
+from .core import MAX_ARCHIVE, MAX_CELLS, MAX_COLS, MAX_ROWS
 
-LIMITS = f"表が大きすぎます（{MAX_ROWS:,}行・{MAX_COLS}列・{MAX_ARCHIVE // 1024 // 1024}MBまで）。必要な部分だけをコピーして貼り付けてください。"
+LIMITS = f"表が大きすぎます（{MAX_ROWS:,}行・{MAX_COLS}列・全体で{MAX_CELLS // 10000}万セル・{MAX_ARCHIVE // 1024 // 1024}MBまで）。必要な部分だけをコピーして貼り付けてください。"
 CODES = {
     "too_large": LIMITS,
     "not_table": "表が見つかりませんでした。Excelで2行以上の表を選んでコピーしてから、もう一度貼り付けてください。",
