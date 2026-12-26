@@ -4,7 +4,7 @@ from datetime import date,datetime,time,timedelta
 from decimal import Decimal
 from openpyxl.utils.cell import column_index_from_string
 
-EXTRA_KINDS={"postal","time","datetime","sum"}
+EXTRA_KINDS={"postal","time","datetime","sum","serial"}
 NUM=re.compile(r"-?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,4})?\Z",re.ASCII)
 ISO=re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z",re.ASCII)
 def parameters(kind, raw):
@@ -38,6 +38,7 @@ def varied(kind,n,parsed):
         lo,hi=parsed or (date(2000,1,1),date(2009,12,31))
         day=lo if n==1 else hi if n==2 else lo+timedelta(days=(n*37)%((hi-lo).days+1))
         return day if kind=="date" else datetime.combine(day,time(n%24,(n*7)%60))
+    if kind=="serial":return n
     if kind=="time":return time(n%24,(n*7)%60)
     if kind=="postal":return f"000-{n:04d}"
     if kind in {"name","kana"}:

@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 from openpyxl.utils import get_column_letter
-from .core import ForgeError, MAX_ROWS, MAX_COLS, MAX_CELLS, MAX_SHEETS, SAFE_FORMATS, KINDS
+from .core import ForgeError, MAX_ROWS, MAX_COLS, MAX_CELLS, MAX_SHEETS, MAX_LABEL, SAFE_FORMATS, KINDS
 from .studio import Project, Region, Field, Rule, PATTERN, _heading_notices, _tokens, _overlap
 from .generators import EXTRA_KINDS, parameters
 from .styles import SafeStyle, PALETTE, BORDERS
@@ -27,8 +27,9 @@ def integer(x,lo,hi):
 def keys(obj,required,optional=()):
     require(isinstance(obj,dict) and required<=obj.keys() and obj.keys()<=required|set(optional))
 
-def literal(x,maxlen):
-    require(isinstance(x,str) and 1<=len(x)<=maxlen and not any(ord(c)<32 or 0xD800<=ord(c)<=0xDFFF or ord(c) in (0xFFFE,0xFFFF) for c in x))
+def literal(x,maxlen,breaks=False):
+    # Headings may contain line breaks (Alt+Enter); sheet names may not.
+    require(isinstance(x,str) and 1<=len(x)<=maxlen and not any((ord(c)<32 and not (breaks and c in "\n\t")) or 0xD800<=ord(c)<=0xDFFF or ord(c) in (0xFFFE,0xFFFF) for c in x))
     return x
 
 def unique_object(pairs):
@@ -124,7 +125,7 @@ def _decode(data):
                 mm.append(tuple(m))
             fields=[]
             for x,col in zip(ff,columns):
-                label=literal(x["label"],128);_heading_notices(label,notices);headings.update(_tokens(label))
+                label=literal(x["label"],MAX_LABEL,True);_heading_notices(label,notices);headings.update(_tokens(label))
                 expected_header=next((b for a,b,c,d in mm if a==c==col and d==leaf),leaf)
                 require(integer(x["header_row"],top,leaf)==expected_header)
                 kind=x["kind"];require(isinstance(kind,str) and kind in KINDS|EXTRA_KINDS|{"blank","retain","formula"})

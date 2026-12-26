@@ -1,4 +1,5 @@
 """Safe, bounded style reconstruction. No source font names or custom style XML."""
+from copy import copy
 from dataclasses import dataclass
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
@@ -45,6 +46,10 @@ def apply(cell,style,color=False,header=False):
     cell.alignment=Alignment(horizontal=style.horizontal,vertical=style.vertical,wrap_text=style.wrap)
     sides=[Side(style=x,color="A0A0A0") if x else Side() for x in style.borders]
     cell.border=Border(left=sides[0],right=sides[1],top=sides[2],bottom=sides[3])
+
+def apply_like(cell,first):
+    """Reuse a finished cell style. Building openpyxl style objects per cell dominated large outputs."""
+    cell._style=copy(first._style)
 
 def height(value):
     try:return max(12,min(72,round(float(value or 15))))

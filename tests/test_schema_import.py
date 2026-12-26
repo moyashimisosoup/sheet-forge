@@ -61,3 +61,21 @@ class SchemaImportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"bad.json";p.write_text('{"schema_version":2,"schema_version":2}',encoding="utf-8")
             with self.assertRaises(ForgeError):load_schema(p)
+    def test_multiline_heading_roundtrip(self):
+        data=self.schema();s=data["sheets"][0];r=s["regions"][0]
+        r["fields"][0]["label"]="点数\n（架空）";s["fields"]=copy.deepcopy(r["fields"])
+        self.assertEqual(decode(data).project.regions[0].fields[0].label,"点数\n（架空）")
+        r["fields"][0]["label"]="点数\x07";s["fields"]=copy.deepcopy(r["fields"])
+        with self.assertRaises(ForgeError):decode(data)
+    def test_generic_names_do_not_collide_with_themselves(self):
+        # Structure saved with hidden headings used to stop as soon as headings were hidden again.
+        from sheet_forge.privacy import build_protected
+        data=self.schema();s=data["sheets"][0];r=s["regions"][0]
+        s["sheet_name"]=r["sheet_name"]="Sheet_01"
+        for i,f in enumerate(r["fields"],1):f["label"]=f"Field_{i:03d}"
+        s["fields"]=copy.deepcopy(r["fields"])
+        from dataclasses import replace
+        imported=decode(data)
+        self.assertTrue(build_protected(imported.project)[0])
+        hidden={key:replace(rule,approved_label=False) for key,rule in imported.rules.items()}
+        self.assertTrue(build(imported.project,2,hidden)[0])

@@ -1,6 +1,6 @@
 """Local disclosure presets. No source text or risk findings exported."""
 from dataclasses import replace
-from .studio import Project, Field, Region, Rule, build
+from .studio import Project, Field, Region, Rule, build, internal_heading
 from .styles import SafeStyle
 from .core import ForgeError
 
@@ -18,6 +18,7 @@ NOTICE_TEXT={
  "conditional":"条件付き書式：評価条件などが含まれる可能性があります。元の条件式はコピーしません。"
 }
 RISK_KEYS=frozenset({"decision_block","labels","business_rules"})
+risky_heading=internal_heading
 def notices(project):
     return [text for key,text in NOTICE_TEXT.items() if key in project.notices]
 
@@ -40,7 +41,7 @@ def protected_project(project):
             fields.append(Field(i,kind,"General","",15,"",header_style=SafeStyle(bold=True)))
         regions.append(Region(r.sheet,1,1,len(fields),11,"",tuple(fields),header_depth=1,
                               visible_rows=10,region_id=r.key,header_heights=(15,),data_height=15))
-    return Project(tuple(regions),project.sensitive,project.headings,project.numeric_source,project.notices)
+    return replace(project,regions=tuple(regions))
 
 def build_protected(project):
     ensure_exportable(project)
