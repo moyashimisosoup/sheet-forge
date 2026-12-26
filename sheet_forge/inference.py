@@ -26,10 +26,19 @@ HINTS = (
     ("id", ("番号", "コード", "ＩＤ"), ("id", "code")),
     ("category", ("区分", "分類", "所属", "種別", "性別", "部署", "クラス"), ("category",)),
 )
-NOT_HINT = ("カナダ",)
+NOT_HINT = ("カナダ", "ip address", "mac address")
+# "Product name" is not a person: the bare English word counts only on its own or with one of these.
+ENGLISH_NAME = re.compile(r"(?:(?:full|first|last|family|given|middle|student|customer|employee|member|staff|teacher|contact|your)[ _-]?)?name\Z")
+# Headings that are a person's name only when they stand alone ("生徒会" and "職員室" are not).
+PERSON_ALONE = frozenset(("姓", "名", "氏", "苗字", "名字", "生徒", "児童", "園児", "学生", "職員", "社員", "従業員", "教員", "教師", "講師", "担任", "患者",
+                          "利用者", "受講者", "受験者", "選手", "部員", "会員", "作成者", "承認者", "登録者", "発表者"))
+PERSON_NAME = re.compile(r"(?:生徒|児童|園児|学生|職員|社員|従業員|教員|教師|先生|講師|担任|会員|患者|利用者|受講者|受験者|選手|部員|メンバー|スタッフ|担当者|保護者|代表者|責任者"
+                         r"|記入者|申請者|申込者|参加者|作成者|承認者|登録者|名義人|本人|子ども|子供)の?名\Z")
+KANA_ALONE = frozenset(("せい", "めい", "セイ", "メイ", "かな"))
 AMOUNT = ("年齢", "金額", "料金", "売上", "費用", "会費", "請求額", "給与", "予算", "単価", "価格", "定価", "数量", "個数", "人数", "件数", "回数", "枚数", "冊数", "在庫", "点数", "得点", "合計", "小計")
 PERSON = ("保護者", "記入者", "申請者", "申込者", "参加者", "名前", "お客様", "顧客")
 MAYBE_PERSON = ("担当", "代表", "責任者", "窓口")
+MAYBE_PERSON_END = re.compile(r"(?:者|宛名|(?:受取|依頼|代理|保証|相続|管理|発起)人)\Z")
 CONTACT = ("連絡先", "contact")
 HEADING_WORDS = tuple(w for _, words, _ in HINTS for w in words) + PERSON + MAYBE_PERSON + CONTACT + AMOUNT + (
     "品名", "商品", "年月日", "日付", "時刻", "時間", "年齢", "学年", "点数", "得点", "数量", "件数", "人数", "金額", "合計", "平均", "備考", "メモ", "内容",
@@ -51,17 +60,148 @@ def _word(text, word):
 
 def hint(label):
     text = normal(label)
+    if text in KANA_ALONE:
+        return "kana"
     for skip in NOT_HINT:
         text = text.replace(normal(skip), " ")
     for kind, words, ascii_words in HINTS:
         if any(normal(w) in text for w in words) or any(_word(text, w) for w in ascii_words):
-            return kind
+            if kind != "name" or any(normal(w) in text for w in words) or ENGLISH_NAME.match(bare(label)):
+                return kind
     return ""
+
+
+def bare(label):
+    """The heading without a unit or note in brackets at its end."""
+    return re.sub(r"\s*[(\[][^()\[\]]*[)\]]\Z", "", normal(label)).strip()
+
+
+def person_heading(label):
+    text = bare(label)
+    return text in PERSON_ALONE or PERSON_NAME.search(text) is not None
+
+
+def ends_with_person(label):
+    """"参加者" and "参加者2", but not "参加者の声"."""
+    return re.sub(r"[ _-]?[0-9]+\Z", "", bare(label)).endswith(PERSON)
+
+
+# Plausible sizes by heading alone; the numbers in the source are never consulted. The first match counts.
+RANGES = tuple((re.compile(pattern), value) for pattern, value in (
+    (r"学年\Z", "1,6,0"),
+    (r"年齢|年令", "18,79,0"),
+    (r"満足度|評価(?![額損益])|5段階", "1,5,0"),
+    (r"単価|価格|定価|値段", "100,9800,0"),
+    (r"金額|料金|売上|費用|会費|請求|給与|予算|残高|保険料|額\Z|(?<!消)費\Z|(?<![資材試原飲肥塗])料\Z", "1000,98000,0"),
+    (r"(?<![拠地観要視論焦起終時頂交利難弱欠])点(?![検灯滴字線在呼])|国語|数学|算数|英語|理科|社会(?!人)|スコア", "0,100,0"),
+    (r"数量|在庫|(?<![係指変関])数\Z", "1,60,0"),
+    (r"身長", "145,190,0"),
+    (r"体重", "40,95,0"),
+    (r"年度|西暦|\A年\Z", "2015,2025,0"),
+    (r"\A月\Z", "1,12,0"),
+))
+
+
+def heading_range(label):
+    text = bare(label)
+    if re.search(r"率|比\Z|割合|指数|番号|コード|順位", text):
+        return ""
+    return next((value for pattern, value in RANGES if pattern.search(text)), "")
+
+
+def quantity_heading(label):
+    return any(w in normal(label) for w in AMOUNT) or bool(heading_range(label))
 
 
 def heading_like(label):
     text = normal(label)
     return any((_word(text, normal(w)) if w.isascii() else normal(w) in text) for w in HEADING_WORDS)
+
+
+# --- values kept as text ----------------------------------------------------------------
+ERAS = {"明治": 1867, "大正": 1911, "昭和": 1925, "平成": 1988, "令和": 2018, "M": 1867, "T": 1911, "S": 1925, "H": 1988, "R": 2018}
+WEEKDAY = re.compile(r"\s*[(（][日月火水木金土](?:曜日?)?[)）]")
+WESTERN = re.compile(r"([0-9]{4})[/\-.年]([0-9]{1,2})[/\-.月]([0-9]{1,2})日?(?:[ T]+([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?)?")
+JAPANESE = re.compile(r"(明治|大正|昭和|平成|令和)([0-9]{1,2}|元)年([0-9]{1,2})月([0-9]{1,2})日|([MTSHR])([0-9]{1,2})[./]([0-9]{1,2})[./]([0-9]{1,2})")
+UNIT = re.compile(r"(-?[0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:円|点|人|名|個|回|件|枚|冊|台|本|歳|才|cm|kg)\Z")
+
+
+def _date(text):
+    text = WEEKDAY.sub("", text)
+    try:
+        m = WESTERN.fullmatch(text)
+        if m:
+            day = date(int(m[1]), int(m[2]), int(m[3]))
+            if m[4] is None:
+                return day, "yyyy/mm/dd"
+            return datetime.combine(day, time(int(m[4]), int(m[5]), int(m[6] or 0))), "yyyy-mm-dd hh:mm"
+        m = JAPANESE.fullmatch(text)
+        if m:
+            era, year, month, day = m.groups()[:4] if m[1] else m.groups()[4:]
+            return date(ERAS[era] + (1 if year == "元" else int(year)), int(month), int(day)), "yyyy/mm/dd"
+    except ValueError:
+        pass
+    return None
+
+
+def displayed(s):
+    """(value, format) of a number, date or time as Excel displays it. None for anything else."""
+    if re.fullmatch(r"-?(?:0|[1-9][0-9]{0,14})", s):
+        return int(s), "General"
+    if re.fullmatch(r"-?(?:0|[1-9][0-9]{0,11})\.[0-9]{1,8}", s):
+        return float(s), "0." + "0" * min(3, len(s.split(".")[1]))
+    if re.fullmatch(r"[¥\\￥$]?-?[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?", s) or re.fullmatch(r"[¥\\￥]-?[0-9]+", s):
+        number = float(re.sub(r"[^0-9.\-]", "", s))
+        return int(number) if number.is_integer() else number, "#,##0.00" if "." in s else "#,##0"
+    if re.fullmatch(r"-?[0-9]{1,6}(?:\.[0-9]{1,4})?%", s):
+        return float(s[:-1]) / 100, "0.00%" if "." in s else "0%"
+    if s in ("TRUE", "FALSE"):
+        return s == "TRUE", "General"
+    found = _date(s)
+    if found:
+        return found
+    m = re.fullmatch(r"([01]?[0-9]|2[0-3]):([0-5][0-9])(?::([0-5][0-9]))?", s)
+    return (time(int(m[1]), int(m[2]), int(m[3] or 0)), "hh:mm") if m else None
+
+
+def _year_month(s):
+    m = re.fullmatch(r"[0-9]{4}(?:年([0-9]{1,2})月|[/\-.]([0-9]{1,2}))", s)
+    return bool(m) and 1 <= int(m[1] or m[2]) <= 12
+
+
+def _month_day(s):
+    m = re.fullmatch(r"([0-9]{1,2})(?:/|月)([0-9]{1,2})日?", WEEKDAY.sub("", s))
+    return bool(m) and 1 <= int(m[1]) <= 12 and 1 <= int(m[2]) <= 31
+
+
+def written(label, cells):
+    """(kind, format) when a text column consists of dates, times or amounts typed as text, else None.
+
+    Only the kind and a plain format are returned. The cells stay text for the residue check.
+    """
+    values = [unicodedata.normalize("NFKC", c.value).strip() for c in cells if isinstance(c.value, str) and c.data_type not in ("f", "e")]
+    values = [v for v in values if v]
+    if not values or hint(label) in ("id", "phone", "postal", "email", "name", "kana", "address", "category"):
+        return None
+    if re.search(r"日(?!数)|月日", bare(label)) and share(values, _month_day) >= 0.9:
+        return "date", "m/d"
+    if re.search(r"月|時期", bare(label)) and share(values, _year_month) >= 0.9:
+        return "date", "yyyy/mm/dd"
+    read = [displayed(v) for v in values]
+    days = [x[0] for x in read if x and isinstance(x[0], date)]
+    if len(days) >= 0.9 * len(values):
+        return ("datetime", "yyyy-mm-dd hh:mm") if any(isinstance(x, datetime) and x.time() != time() for x in days) else ("date", "yyyy/mm/dd")
+    if sum(bool(x) and isinstance(x[0], time) for x in read) >= 0.9 * len(values):
+        return "time", "hh:mm"
+    quantity = quantity_heading(label)
+    united = [displayed(m[1]) if (m := UNIT.match(v)) else None for v in values]
+    quantity = quantity or sum(map(bool, united)) >= 0.5 * len(values)
+    read = [x or y for x, y in zip(read, united)]
+    formats = [x[1] for x in read if x and isinstance(x[0], (int, float)) and not isinstance(x[0], bool)]
+    # Plain digits could be a code or a class: they need a heading that says quantity.
+    if len(formats) >= 0.9 * len(values) and (quantity or any(f != "General" for f in formats)):
+        return "number", Counter(f for f in formats if f != "General" or quantity).most_common(1)[0][0]
+    return None
 
 
 def share(values, test):
@@ -133,26 +273,28 @@ def _text(label, values, shape):
         return "category", ()
     if not said and shape and all(digits(v) for v in values):
         return "id", ()
+    if person_heading(label) and not _choices(values) and share(fold, lambda v: 1 <= len(v) <= 20 and not digits(v)) >= 0.8:
+        return "name", ()
     if _category(values) or (said and _choices(values)):
         return "category", ()
     if share(fold, lambda v: 2 <= len(v) <= 20 and not digits(v)) >= 0.8:
-        if any(w in normal(label) for w in PERSON):
+        if ends_with_person(label):
             return "name", ()
-        if any(w in normal(label) for w in MAYBE_PERSON):
+        if any(w in normal(label) for w in MAYBE_PERSON) or MAYBE_PERSON_END.search(bare(label)):
             return "name", ("name", "text")
     return "text", ()
 
 
 def _number(label, values, comma=False):
     said = hint(label)
-    if not said and (comma or any(w in normal(label) for w in AMOUNT)):
+    if not said and (comma or quantity_heading(label)):
         return "number", ()  # A quantity, even when it happens to run 1, 2, 3 or has many digits.
     whole = all(isinstance(v, int) or float(v).is_integer() for v in values)
     if said in ("phone", "postal"):
         return said, ()
     if whole and len(values) >= 3 and [int(v) for v in values] == list(range(1, len(values) + 1)):
         return "serial", ()
-    if whole and all(0 <= v < 10**12 for v in values):
+    if whole and all(0 <= v < 10**15 for v in values):
         if said == "id":
             return "id", ()
         size = {len(str(int(v))) for v in values}
@@ -179,6 +321,9 @@ def classify(label, cells, shape=""):
         return _number(label, [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)],
                        any("," in (c.number_format or "") for c in cells if c.value is not None))
     if main == "text":
+        found = written(label, cells)
+        if found:
+            return found[0], ()
         return _text(label, [v for v in values if isinstance(v, str)], shape)
     return main, ()
 

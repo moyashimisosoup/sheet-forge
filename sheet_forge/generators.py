@@ -40,7 +40,8 @@ def varied(kind,n,parsed,salt=0):
         return day if kind=="date" else datetime.combine(day,time(n%24,(n*7)%60))
     if kind=="serial":return n
     if kind=="time":return time(n%24,(n*7)%60)
-    if kind=="postal":return f"000-{n:04d}"
+    # Above 1000 only to get away from source text (see below): a shape that no postal code has.
+    if kind=="postal":return f"000-{n:04d}" if n<=1000 else f"0000-{(n-1)%1000:03d}"
     if kind in {"name","kana"}:
         jp=("太郎","花子","葵","蓮","結衣","陽","凛","湊")
         ka=("タロウ","ハナコ","アオイ","レン","ユイ","ハル","リン","ミナト")
