@@ -1,0 +1,55 @@
+# 署名と配布の方式（2026-12-27 時点）
+
+署名、アカウント登録、有料契約、main統合、公開は本人の承認が必要。この文書は選択肢と手順をまとめたもので、どれも実行していない。
+
+## 推奨: Microsoft Store（MSIX）
+
+個人の登録は無料で、Storeに出したMSIXにはMicrosoftが署名し直す。証明書の購入、鍵の保管、更新の仕組みの運用が要らない。
+
+| 方式 | 費用 | 日本の個人 | Sheet Forgeでの課題 |
+|---|---|---|---|
+| Microsoft Store（MSIX） | 登録無料 | 使える見込み（約200の市場。日本の明記は未確認） | 審査がある。職場のPCでStoreが禁止されていると入れられない |
+| SSL.com の個人向け証明書とクラウド署名 | 署名サービスが年180ドルから。証明書代は別（未確認） | 国の条件は未確認 | 証明書は最長458日。更新のたびに、アプリに固定した署名者の値が変わる |
+| Azure Artifact Signing | 月9.99ドルから | 使えない（個人は米国とカナダだけ） | 法人なら日本も対象 |
+| SignPath Foundation | 無料 | 使える見込み | オープンソースのライセンスが条件。いまの非公開リポジトリでは対象外 |
+
+出典:
+- https://learn.microsoft.com/en-us/windows/apps/publish/whats-new-individual-developer
+- https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/choose-distribution-path
+- https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/visibility-options
+- https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart
+- https://www.ssl.com/faqs/which-code-signing-certificate-do-i-need-ev-ov/
+- https://www.ssl.com/guide/esigner-pricing-for-code-signing/
+- https://signpath.org/terms
+
+## 配る相手を絞る方法（Store）
+
+- 限定公開（Private audience）: 指定した人だけが見られる。相手には個人のMicrosoftアカウントが要る。職場や学校のアカウントは使えない。
+- 直接リンクだけ: 検索には出ないが、リンクを知っている人は入れられる。
+
+## 用意したもの
+
+- `tools/msix.py`: ビルドしたアプリからMSIXの中身を作る。
+- `installer/verify_msix.ps1`: CIの使い捨て環境だけで、一時的な証明書で署名し、導入、パッケージ内の自己検査、スタートメニューからの起動、削除を確かめる。
+- Storeから入れたアプリは、自分では更新を確認せず、配布元とも通信しない。更新はStoreが行う。
+- 必要な権限は `runFullTrust`（通常のデスクトップアプリとして動く権限）だけ。申請時に理由の説明が要る。
+
+## 本人の作業（Storeを選ぶ場合）
+
+1. https://storedeveloper.microsoft.com から個人で登録する。本人確認に身分証と顔写真を使う。
+2. Partner Centerで「Sheet Forge」の名前を予約する。
+3. 「製品ID」の3つの値（Identity/Name、Publisher、PublisherDisplayName）を伝える。公開される値で、秘密ではない。発行者名はStoreに表示される。
+
+## 公開までに決めること
+
+- 評価版の表示と「実在の個人情報を使わない」という案内を外すか。外すには、実データでの安全性の受け入れが先に必要。
+- 公開範囲（限定公開、直接リンク、一般公開）。
+- プライバシーポリシーの掲載先と、問い合わせ先。
+- Setup版を使っているPCからの移行。Store版は別のアプリとして入る。設定は引き継がない。
+
+## Setup版の署名について
+
+`signed-release.yml` は、証明書のファイル（PFX）を秘密値として預かる前提で作ってある。公的な証明書は、USBトークンかクラウドに鍵を置いて発行されるため、この前提のままでは使えない。SSL.comなどを選ぶ場合は、次の2点を変える。
+
+- 署名の実行を、クラウド署名の道具に置き換える。`installer/sign-file.ps1` は証明書ストアの証明書を指定して署名するので、ストアに証明書を見せる道具があれば流用できる。
+- 署名者の確かめ方を、証明書そのものの固定から、更新後も変わらない値に変える。検証の規則が変わるため、本人の承認が必要。

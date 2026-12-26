@@ -68,6 +68,7 @@ py -3.12 -m venv .venv
 - [設計](docs/DESIGN.md)
 - [Windowsでの検収手順](docs/WINDOWS_ACCEPTANCE.md)
 - [配布と更新](docs/DISTRIBUTION_V2.md)
+- [署名と配布の方式](docs/SIGNING.md)
 - [ロードマップ](docs/ROADMAP.md)
 - [開発規約](AGENTS.md)
 
