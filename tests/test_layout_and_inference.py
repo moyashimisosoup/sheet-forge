@@ -4,7 +4,7 @@ import unittest
 from datetime import date
 from openpyxl import load_workbook
 from sheet_forge.core import ForgeError, MAX_LABEL
-from sheet_forge.inference import classify, simple_format, formula_kind
+from sheet_forge.inference import _text, classify, simple_format, formula_kind
 from sheet_forge.core import SAFE_FORMATS
 from sheet_forge.layout import header_doubt
 from sheet_forge.plan import answer, default_rules, finish, questions
@@ -222,6 +222,17 @@ class Inference(unittest.TestCase):
             self.assertTrue(header_doubt(heads, bodies), heads)
         for heads, bodies in ((["氏名", "備考"], [["a"], ["b"]]), (["氏名", 1, 2, 3], [["a"], ["○"], ["×"], ["○"]]), (["品名", "色", "在庫"], [["a"], ["赤"], [3]])):
             self.assertFalse(header_doubt(heads, bodies), heads)
+
+
+class RepeatedValueTests(unittest.TestCase):
+    def test_a_clear_heading_wins_when_few_values_repeat(self):
+        for label, values, expected in (
+                ("氏名", ["見本 太郎", "見本 花子"] * 4, "name"), ("フリガナ", ["ミホン タロウ"] * 8, "kana"),
+                ("住所", ["甲乙県仮置市1-2"] * 6, "address"), ("住所", ["仮置市中央1-2", "仮置市中央3-4"] * 3, "address"),
+                ("氏名", ["あり", "なし"] * 4, "category"), ("フリガナ", ["あり", "なし"] * 4, "category"),
+                ("住所", ["市内", "市外"] * 4, "category"), ("住所", ["同じ", "別"] * 4, "category")):
+            with self.subTest(label=label, value=values[0]):
+                self.assertEqual(_text(label, values, "")[0], expected)
 
 
 if __name__ == "__main__":

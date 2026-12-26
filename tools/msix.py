@@ -15,7 +15,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sheet_forge.icon import png
 from sheet_forge.version import VERSION
 
-LOGOS = {"StoreLogo.png": 50, "Square44x44Logo.png": 44, "Square150x150Logo.png": 150}
+# The unplated names keep Windows from drawing a coloured square behind the icon on the taskbar.
+SIZES = (16, 24, 32, 48, 256)
+LOGOS = {"StoreLogo.png": 50, "Square44x44Logo.png": 44, "Square150x150Logo.png": 150,
+         **{f"Square44x44Logo.targetsize-{n}{form}.png": n for n in SIZES for form in ("", "_altform-unplated", "_altform-lightunplated")}}
 
 
 def manifest(name, publisher, shown, version=VERSION):

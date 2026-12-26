@@ -13,7 +13,6 @@ from datetime import date, datetime, time
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+\Z")
 PHONE = re.compile(r"(?:\+81[- ]?[1-9]|0)[0-9]{0,4}[-() ]{0,2}[0-9]{1,4}[-() ]{0,2}[0-9]{3,4}\Z")
 POSTAL = re.compile(r"〒?\s*[0-9]{3}-[0-9]{4}\Z")
-ADDRESS = re.compile(r"(?:都|道|府|県).*(?:市|区|町|村)|.{1,6}(?:市|区|町|村).*[0-9]")
 
 # Longer, more specific words first. ASCII words must stand alone ("Video" is not an ID).
 HINTS = (
@@ -309,6 +308,16 @@ def _choices(values):
     return len(values) >= 4 and distinct <= max(1, min(3, len(values) // 2)) and all(len(v) <= 12 for v in values)
 
 
+# What the heading promises, recognisable even when only a few different values repeat: the visits of
+# two people, or the addresses of one building. Short answers such as "あり" do not look like this.
+SHAPES = {"kana": re.compile(r"(?=.{4})[ぁ-ゖァ-ヺー・\s]+\Z"), "name": re.compile(r"[^\s0-9０-９]{1,10}\s+[^\s0-9０-９]{1,10}\Z"),
+          "address": re.compile(r"[都道府県].*[市区町村郡]|[市区町村郡].*[0-9０-９]")}
+
+
+def _as_said(said, values):
+    return said in SHAPES and share([v.strip() for v in values], SHAPES[said].search) >= 0.8
+
+
 def _marks(values):
     """One character each, such as a circle for every day attended."""
     distinct = len({normal(v) for v in values})
@@ -333,13 +342,13 @@ def _text(label, values, shape):
         return ("phone", ()) if contact or all(re.search(r"[-() ]", v) for v in fold) else ("phone", ("phone", "id"))
     if any(w in normal(label) for w in CONTACT):
         return "phone", ("phone", "email", "text")
-    if said in ("name", "kana") and not _choices(values):
+    if said in ("name", "kana") and (not _choices(values) or _as_said(said, values)):
         return said, ()
     if said in ("", "address") and address_part(label):
         return "address", ()
     if name_part(label) and share(fold, lambda v: len(v) <= 20 and not digits(v)) >= 0.8:
         return said if said == "kana" else "name", ()  # The same family name may well repeat.
-    if said == "address" and not _choices(values):
+    if said == "address" and (not _choices(values) or _as_said(said, values)):
         return "address", ()
     if said != "address" and share(fold, lambda v: re.search(r"(?:都|道|府|県).*(?:市|区|町|村)", v)) >= 0.9:
         return "address", ()

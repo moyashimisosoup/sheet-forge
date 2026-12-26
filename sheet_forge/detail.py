@@ -9,6 +9,7 @@ from .plan import KIND_NAMES, default_rules, keep_formula, kind_name, options_fo
 from .privacy import notices, risks
 from .studio import Rule, load_project, scan_layouts
 
+EDIT_HINT = "列をダブルクリックしても変更できます。"
 PLANNED = ("name", "kana", "address", "derived")
 REVERSE = {v: k for k, v in KIND_NAMES.items()}
 ROLES = {"row": "行の順番でそろえる", "primary": "主キー", "foreign": "参照キー"}
@@ -76,7 +77,8 @@ class DetailSettings:
         bar.pack(side="bottom", fill="x", pady=pad(8, 0))
         self.edit_columns_btn = ttk.Button(bar, text="選んだ列を変更…", command=self.toggle_rules)
         self.edit_columns_btn.pack(side="right")
-        ttk.Label(bar, text="列をダブルクリックしても変更できます。", style="Hint.TLabel").pack(side="left")
+        self.edit_hint = tk.StringVar(value=EDIT_HINT)
+        ttk.Label(bar, textvariable=self.edit_hint, style="Hint.TLabel").pack(side="left")
         self.tabs = ttk.Notebook(right)
         self.tabs.pack(fill="both", expand=True)
         fields, source = ttk.Frame(self.tabs), ttk.Frame(self.tabs, padding=pad(6, 4))
@@ -103,6 +105,8 @@ class DetailSettings:
         for var, value in ((self.palette, False), (self.coordinates, True), (self.default_headers, True), (self.show_source, False), (self.keep_sheet, False)):
             var.set(value)
         self.header_check.configure(state="normal")
+        self.edit_columns_btn.configure(state="normal")
+        self.edit_hint.set(EDIT_HINT)
         self.edit_layout_btn.configure(state="normal")
         self.tabs.tab(1, state="normal")
         self.tabs.select(0)
@@ -138,7 +142,10 @@ class DetailSettings:
         off = mode == "機密構造保護"
         self.header_check.configure(state="disabled" if off else "normal")
         self.edit_columns_btn.configure(state="disabled" if off else "normal")
+        self.edit_hint.set("" if off else EDIT_HINT)
         self.changed()
+        for f in self.active.fields if self.active else ():  # Keep the selection.
+            self.table.item(str(f.column), values=self.column_row(f))
 
     def change_header_defaults(self):
         if self.project:
@@ -178,15 +185,19 @@ class DetailSettings:
         self.region_count.set(str(self.region_rows.get(r.key, "")))
         self.table.delete(*self.table.get_children())
         for f in r.fields:
-            rule = self.rule_of(r, f)
-            self.table.insert("", "end", iid=str(f.column), values=(get_column_letter(f.column), " ".join(f.label.split()), kind_name(rule.kind, (rule.parameters,)), rule.pattern,
-                                                                    "残す" if rule.approved_label else "隠す", rule.link))
+            self.table.insert("", "end", iid=str(f.column), values=self.column_row(f))
         rows = self.table.get_children()
         if rows:
             self.table.selection_set(rows[0])
             self.table.focus(rows[0])
             self.choose_field()
         self.render_source()
+
+    def column_row(self, f):
+        # The protected mode leaves the choices aside: show what it does instead.
+        rule = Rule("text") if self.mode.get() == "機密構造保護" else self.rule_of(self.active, f)
+        return (get_column_letter(f.column), " ".join(f.label.split()), kind_name(rule.kind, (rule.parameters,)), rule.pattern,
+                "残す" if rule.approved_label else "隠す", rule.link)
 
     @staticmethod
     def typed(rule):

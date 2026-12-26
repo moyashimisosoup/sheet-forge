@@ -44,6 +44,28 @@ class QuestionTests(unittest.TestCase):
         self.app.skip_questions()
         self.assertFalse(any("？" in v for v in self.second_row()))
 
+    def test_protected_mode_shows_what_it_does_and_ends_with_the_table(self):
+        path = self.folder / "synthetic.xlsx"
+        create(path)
+        app = self.app
+        app.open_project(path)
+        app.status.set("ダミーデータを保存しました。")
+        app.open_detail()
+        self.assertEqual(app.status.get(), "")
+        app.mode.set("機密構造保護")
+        app.change_mode()
+        rows = [app.table.item(i, "values") for i in app.table.get_children()]
+        self.assertEqual({(v[2], v[4]) for v in rows}, {("自由な文章", "隠す")})
+        self.assertEqual(str(app.edit_columns_btn.cget("state")), "disabled")
+        app.mode.set("標準")
+        app.change_mode()
+        self.assertIn("残す", {app.table.item(i, "values")[4] for i in app.table.get_children()})
+        app.mode.set("機密構造保護")
+        app.change_mode()
+        app.reset()
+        app.open_project(path)
+        self.assertEqual((str(app.edit_columns_btn.cget("state")), bool(app.edit_hint.get())), ("normal", True))
+
     def test_blocked_table_offers_only_the_way_out(self):
         path = self.folder / "blocked.xlsx"
         book = Workbook()
