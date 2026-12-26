@@ -75,8 +75,12 @@ def _named(texts):
     return bool(marks) and sum(m > 0 for m in marks) * 2 > len(marks) and (2 in marks or len(marks) >= 3)
 
 
-def header_doubt(heads, bodies):
-    """True when the heading row could be an ordinary record, so names in it might be personal data."""
+def header_doubt(heads, bodies, below=False):
+    """True when the heading row could be an ordinary record, so names in it might be personal data.
+
+    ``below``: the table sits under another one in the same columns, so it may be the rest of that table
+    after a blank row.
+    """
     pairs = [(h, b) for h, b in zip(heads, bodies) if h is not None]
     if not pairs:
         return False
@@ -101,7 +105,8 @@ def header_doubt(heads, bodies):
     if _named([h for h, _ in texts]):
         return False
     # Words above a column of numbers or dates are a heading. Words above words prove nothing: ask.
-    return not any(b and sum(_family(v) != "text" for v in b) * 2 > len(b) for _, b in texts)
+    # So do one or two values, and anything that could continue the table above.
+    return below or not any(len(b) >= 3 and sum(_family(v) != "text" for v in b) * 2 > len(b) for _, b in texts)
 
 
 def _bounds(points):

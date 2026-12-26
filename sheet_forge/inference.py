@@ -31,7 +31,7 @@ AMOUNT = ("年齢", "金額", "料金", "売上", "費用", "会費", "請求額
 PERSON = ("保護者", "記入者", "申請者", "申込者", "参加者", "名前", "お客様", "顧客")
 MAYBE_PERSON = ("担当", "代表", "責任者", "窓口")
 CONTACT = ("連絡先", "contact")
-HEADING_WORDS = tuple(w for _, words, _ in HINTS for w in words) + PERSON + MAYBE_PERSON + CONTACT + (
+HEADING_WORDS = tuple(w for _, words, _ in HINTS for w in words) + PERSON + MAYBE_PERSON + CONTACT + AMOUNT + (
     "品名", "商品", "年月日", "日付", "時刻", "時間", "年齢", "学年", "点数", "得点", "数量", "件数", "人数", "金額", "合計", "平均", "備考", "メモ", "内容",
     "項目", "感想", "意見", "回答", "理由", "評価", "満足", "タイムスタンプ", "単価", "価格", "状態", "部門",
     "希望", "有無", "可否", "場所", "会場", "国語", "数学", "英語", "理科", "社会", "no", "no.", "date", "total", "memo", "note", "status")

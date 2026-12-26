@@ -1,0 +1,60 @@
+"""Files the installer build needs: version numbers, icon and third-party notices.
+
+python tools/build_files.py env       print NAME=value lines for the CI environment
+python tools/build_files.py icon OUT
+python tools/build_files.py notices OUT
+"""
+import importlib.metadata as metadata
+import sys
+import tkinter
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from sheet_forge.icon import ico
+from sheet_forge.version import VERSION
+
+SHIPPED = ("openpyxl", "et-xmlfile", "defusedxml", "pyinstaller")
+
+
+def rank(version):
+    major, minor, build = map(int, version.split("."))
+    return major * 10000 + minor * 100 + build
+
+
+def next_version():
+    """Only for the synthetic upgrade fixture."""
+    major, minor, build = map(int, VERSION.split("."))
+    if build >= 98:
+        raise SystemExit("No room for an upgrade fixture")
+    return f"{major}.{minor}.{build + 1}"
+
+
+def notices():
+    parts = ["Sheet Forge contains the following third-party software.\n"]
+    base = Path(sys.base_prefix)
+    python = next((p for p in (base / "LICENSE.txt", base / "LICENSE") if p.is_file()), None)
+    if python is None:
+        raise SystemExit("Python license text not found")
+    parts.append(f"===== Python {sys.version.split()[0]} and bundled libraries =====\n\n" + python.read_text(encoding="utf-8", errors="replace"))
+    tcl = [p for p in (Path(tkinter.Tcl().eval("info library")) / "license.terms", *base.glob("tcl/t*8*/license.terms")) if p.is_file()]
+    for path in sorted(set(p.resolve() for p in tcl)):
+        parts.append(f"===== {path.parent.name} (Tcl/Tk) =====\n\n" + path.read_text(encoding="utf-8", errors="replace"))
+    for name in SHIPPED:
+        dist = metadata.distribution(name)
+        files = [f for f in dist.files or () if ".dist-info" in str(f) and any(w in f.name.upper() for w in ("LICENSE", "LICENCE", "COPYING"))]
+        texts = [Path(f.locate()).read_text(encoding="utf-8", errors="replace") for f in files]
+        if not texts:
+            raise SystemExit(f"License text not found: {name}")
+        parts.append(f"===== {name} {dist.version} =====\n\n" + "\n\n".join(texts))
+    return "\n\n".join(parts)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["env"]:
+        print(f"SF_VERSION={VERSION}\nSF_RANK={rank(VERSION)}\nSF_NEXT={next_version()}\nSF_NEXT_RANK={rank(next_version())}")
+    elif len(sys.argv) == 3 and sys.argv[1] == "icon":
+        Path(sys.argv[2]).write_bytes(ico())
+    elif len(sys.argv) == 3 and sys.argv[1] == "notices":
+        Path(sys.argv[2]).write_text(notices(), encoding="utf-8")
+    else:
+        raise SystemExit(__doc__)

@@ -8,10 +8,13 @@
   #error LauncherFile is required
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.1.12"
+  #error AppVersion is required
 #endif
 #ifndef VersionRank
-  #define VersionRank "112"
+  #error VersionRank is required
+#endif
+#ifndef IconFile
+  #error IconFile is required
 #endif
 
 [Setup]
@@ -36,6 +39,7 @@ AppMutex=Local\SheetForge.App,Local\SheetForge.Launcher
 SetupMutex=Local\SheetForge.Setup
 CloseApplications=no
 RestartApplications=no
+SetupIconFile={#IconFile}
 UninstallDisplayIcon={app}\SheetForgeLauncher.exe
 OutputDir={#OutputDirPath}
 OutputBaseFilename=SheetForge-Setup-{#AppVersion}

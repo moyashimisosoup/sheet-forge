@@ -95,6 +95,23 @@ class DefaultFlow(unittest.TestCase):
         self.assertEqual(len(project.regions), 1)
         self.assertNotIn("架名3", str([c.value for row in w.active for c in row]))
 
+    def test_rest_of_a_table_after_a_blank_row_keeps_its_first_value_hidden(self):
+        # Found by the random sweep: a leftover fragment used to show its first value as a heading.
+        def fill(w):
+            s = w.active
+            s.append(["氏名", "点数"])
+            for i in range(4):
+                s.append([f"架名{i}", 50 + i])
+            s.append([])
+            s.append(["架名残", 61])
+            for i in range(4):
+                s.append([70 + i, 80 + i])
+        p = load_project(h.book(self, fill), auto=True)
+        raw, *_ = finish(p, 10, default_rules(p))
+        shown = [c.value for row in load_workbook(io.BytesIO(raw)).active.iter_rows() for c in row]
+        self.assertNotIn("架名残", shown)
+        self.assertIn("氏名", shown)
+
     def test_long_and_multiline_headings(self):
         question = "今回の架空イベントについて、" + "感想をお書きください。" * 20
         self.assertLess(len(question), MAX_LABEL)

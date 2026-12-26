@@ -109,6 +109,39 @@ def start(root, version):
     except OSError:return "failed"
     finally:k.CloseHandle(h)
 
+def show_running(root):
+    """Bring the already running window to the front. Only a window of this installation qualifies."""
+    from ctypes import wintypes as w
+    user=ctypes.WinDLL("user32");k=ctypes.WinDLL("kernel32")
+    k.OpenProcess.argtypes=[w.DWORD,w.BOOL,w.DWORD];k.OpenProcess.restype=w.HANDLE
+    k.QueryFullProcessImageNameW.argtypes=[w.HANDLE,w.DWORD,w.LPWSTR,ctypes.POINTER(w.DWORD)]
+    k.CloseHandle.argtypes=[w.HANDLE]
+    callback=ctypes.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
+    user.EnumWindows.argtypes=[callback,w.LPARAM]
+    for name in ("IsWindowVisible","IsIconic","SetForegroundWindow"):getattr(user,name).argtypes=[w.HWND]
+    user.GetWindowThreadProcessId.argtypes=[w.HWND,ctypes.POINTER(w.DWORD)]
+    user.GetWindow.argtypes=[w.HWND,w.UINT];user.GetWindow.restype=w.HWND
+    user.ShowWindow.argtypes=[w.HWND,ctypes.c_int]
+    versions=str((root/"versions").resolve()).casefold()+os.sep
+    found=[]
+    def visit(hwnd,_):
+        if not user.IsWindowVisible(hwnd) or user.GetWindow(hwnd,4):return True  # 4: owner, set for dialogs
+        pid=w.DWORD();user.GetWindowThreadProcessId(hwnd,ctypes.byref(pid))
+        h=k.OpenProcess(0x1000,False,pid.value)
+        if h:
+            try:
+                size=w.DWORD(32768);name=ctypes.create_unicode_buffer(size.value)
+                if k.QueryFullProcessImageNameW(h,0,name,ctypes.byref(size)):
+                    path=Path(name.value)
+                    if path.name.casefold()=="sheetforge.exe" and str(path).casefold().startswith(versions):found.append(hwnd)
+            finally:k.CloseHandle(h)
+        return not found
+    user.EnumWindows(callback(visit),0)
+    if not found:return False
+    if user.IsIconic(found[0]):user.ShowWindow(found[0],9)
+    user.SetForegroundWindow(found[0])
+    return True
+
 def main():
     if os.name!="nt":return 1
     k=kernel()
@@ -124,6 +157,8 @@ def main():
         running=k.OpenMutexW(0x00100000,False,"Local\\SheetForge.App")
         if running:
             k.CloseHandle(running)
+            if len(sys.argv)==1 and not show_running(root):
+                ctypes.windll.user32.MessageBoxW(None,"Sheet Forgeはすでに起動しています。タスクバーから開いてください。","Sheet Forge",0x40)
             return 1 if "--activate" in sys.argv else 0
         if "--activate" in sys.argv:
             changes=choose_activation(state,lambda v:probe(root,v))

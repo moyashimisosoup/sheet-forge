@@ -426,7 +426,7 @@ def analyze(wb, selections=None, header_depths=None, *, auto=False, notices=()):
                                           tuple((j,tuple((str(ws.cell(j,f.column).value)[:160] if ws.cell(j,f.column).value is not None else "") for f in fields)) for j in range(t,min(b,t+29)+1) if not (ws.row_dimensions.get(j) and ws.row_dimensions[j].hidden)),region_id,
                                           tuple(height(ws.row_dimensions[j].height if j in ws.row_dimensions else None) for j in range(t,leaf+1)),
                                           height(ws.row_dimensions[leaf+1].height if leaf+1 in ws.row_dimensions else None),
-                                          header_doubt(heads,bodies)))
+                                          header_doubt(heads,bodies,any(x.sheet==idx and x.bottom<t and x.left<=r and l<=x.right for x in regions))))
                     headings.update(_tokens(ws.title))
                 else:
                     sensitive.update(_tokens(ws.title))

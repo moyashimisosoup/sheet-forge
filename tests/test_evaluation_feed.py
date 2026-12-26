@@ -24,10 +24,12 @@ class EvaluationFeedTests(unittest.TestCase):
         for key,value in {"expired":True,"expires_at":"2020-01-01T00:00:00Z","digest":None,"size_in_bytes":0,"name":"SheetForge-0.1.9-portable","workflow_run":{**self.asset["workflow_run"],"head_sha":"b"*40}}.items():
             self.assertIsNone(select_artifact(self.run,[{**self.asset,key:value}],"0.1.8",self.now))
     def test_check_uses_fixed_feed(self):
-        with patch("sheet_forge.evaluation_feed.inbox",return_value=None),patch("sheet_forge.evaluation_feed._json",side_effect=[{"workflow_runs":[self.run]},{"artifacts":[self.asset]}]) as reader:
+        with patch("sheet_forge.evaluation_feed.inbox",return_value=None),patch("sheet_forge.evaluation_feed._json",side_effect=[{"workflow_runs":[self.run]},{"workflow_runs":[]},{"artifacts":[self.asset]}]) as reader:
             result=check("0.1.8")
         self.assertEqual(result.version,"0.1.9")
-        self.assertEqual(reader.call_count,2)
+        self.assertEqual(reader.call_count,3)
+        self.assertIn("branch=feature%2Fm1-m2-synthetic-core&event=pull_request",reader.call_args_list[0].args[0])
+        self.assertIn("branch=main&event=push",reader.call_args_list[1].args[0])
         self.assertTrue(reader.call_args_list[0].args[0].startswith(f"repos/{REPO}/actions/workflows/test.yml/"))
 
     def test_extract_setup(self):

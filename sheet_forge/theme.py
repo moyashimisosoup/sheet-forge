@@ -1,8 +1,10 @@
 """One place for colours, fonts and display scaling."""
+import base64
 import os
 import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
+from .icon import png
 
 BG, CARD, INK, SUB, LINE = "#F5F7F9", "#FFFFFF", "#1F2933", "#5A6672", "#D5DCE3"
 ACCENT, ACCENT_DARK, ACCENT_SOFT, ACCENT_LINE = "#1F5E9E", "#174A7E", "#EAF2FA", "#BFD6EC"
@@ -26,6 +28,8 @@ class Theme:
         root.option_add("*Menu.font", "TkMenuFont")
         root.option_add("*TCombobox*Listbox.font", "TkDefaultFont")
         self._styles(root)
+        self.icons = [tk.PhotoImage(master=root, data=base64.b64encode(png(size))) for size in (self.px(16), self.px(32))]
+        root.iconphoto(True, *reversed(self.icons))
 
     def px(self, value):
         """Logical pixels at 100% to real pixels."""

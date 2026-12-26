@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import sys
 import tkinter as tk
 import tkinter.font as tkfont
 from dataclasses import replace
@@ -33,11 +34,11 @@ INVENTED = ("架野 そら", "架山 うみ", "架川 りく", "架島 はる", 
 def sample():
     """An invented table for a first try."""
     Cell = paste.Cell
-    rows = [[Cell(x) for x in ("会員番号", "氏名", "電話番号", "申込日", "コース", "内線", "金額")]]
+    rows = [[Cell(x) for x in ("会員番号", "氏名", "電話番号", "申込日", "コース", "担当", "金額")]]
     from datetime import date
     for i, name in enumerate(INVENTED, 1):
         rows.append([Cell(f"ZZ-{i:04d}"), Cell(name), Cell(f"000-0000-{9000 + i}"), Cell(date(2025, 4, i), "yyyy/mm/dd"),
-                     Cell("体験" if i % 2 else "通常"), Cell(3100 + i * 7), Cell(1500 * i, "#,##0")])
+                     Cell("体験" if i % 2 else "通常"), Cell(INVENTED[-i][:2]), Cell(1500 * i, "#,##0")])
     return rows, []
 
 
@@ -112,6 +113,9 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         local.add_checkbutton(label="更新フォルダーを自動で確認する", variable=self.auto_check, command=self.change_auto)
         menu.add_cascade(label="手元のファイルで更新する", menu=local)
         menu.add_separator()
+        self.licenses = Path(sys.executable).parent / "THIRD_PARTY_NOTICES.txt"
+        if getattr(sys, "frozen", False) and self.licenses.is_file():
+            menu.add_command(label="使用しているソフトウェアのライセンス", command=lambda: os.startfile(str(self.licenses)))
         menu.add_command(label=f"バージョン {VERSION}（評価版）", state="disabled")
 
     def _input_page(self, page):
@@ -183,8 +187,9 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
             page.pack_forget()
         self.pages[i].pack(fill="both", expand=True)
         self.page = i
+        blocked = i == 2 and "decision_block" in self.project.notices
         for j, step in enumerate(self.steps):
-            step.configure(style="Active.Step.TLabel" if j == i else "Step.TLabel")
+            step.configure(style="Active.Step.TLabel" if j == (1 if blocked else i) else "Step.TLabel")
         if i == 0:
             self.update_btn.pack(side="right", padx=self.theme.pad(0, 4))
         else:
