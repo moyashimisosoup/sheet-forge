@@ -2,6 +2,7 @@ import tempfile
 import os
 import unittest
 from pathlib import Path
+from sheet_forge.launcher import choose_activation
 from sheet_forge.update import discover,version_tuple,_validate,UpdateError,high_water,AppMutex
 
 class UpdateTests(unittest.TestCase):
@@ -26,6 +27,18 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(UpdateError): _validate(p,pin,"0.1.2",good)
         with self.assertRaises(UpdateError): _validate(p,pin,"0.1.0",lambda _:dict(pin=pin,timestamped=True,product="Other",version="0.1.2"))
         with self.assertRaises(UpdateError): _validate(p,pin,"0.1.0",lambda _:dict(pin=pin,timestamped=True,product="Sheet Forge",version="0.1.3"))
+    def test_activation(self):
+        s={"Version":"0.1.1","PendingVersion":"0.1.2"}
+        self.assertEqual(choose_activation(s,lambda v:True),{"Version":"0.1.2","PreviousVersion":"0.1.1","PendingVersion":""})
+        with self.assertRaises(RuntimeError):choose_activation(s,lambda v:False)
+        self.assertEqual(s["Version"],"0.1.1")
+        with self.assertRaises(ValueError):choose_activation({"Version":"0.1.2","PendingVersion":"0.1.1"},lambda v:True)
+        # Repair: the same version again keeps the fallback, and still has to start.
+        same={"Version":"0.1.2","PreviousVersion":"0.1.1","PendingVersion":"0.1.2"}
+        self.assertEqual(choose_activation(same,lambda v:True),{"Version":"0.1.2","PreviousVersion":"0.1.1","PendingVersion":""})
+        with self.assertRaises(RuntimeError):choose_activation(same,lambda v:False)
+        self.assertEqual(choose_activation({"Version":"0.1.2","PendingVersion":"0.1.2"},lambda v:True)["PreviousVersion"],"")
+
     def test_strict_version(self):
         for x in ["1.2","01.2.3","1.2.3-preview","1.2.3.4","-1.2.3","0.100.0","100.0.0","0.0.100"]:
             with self.assertRaises(UpdateError): version_tuple(x)

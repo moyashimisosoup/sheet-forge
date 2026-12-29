@@ -1,4 +1,4 @@
-name: Signed private evaluation draft
+name: Signed evaluation draft
 on:
   workflow_dispatch:
     inputs:
@@ -7,7 +7,7 @@ on:
         required: true
         type: string
       acceptance_reference:
-        description: Private acceptance record reference (no personal data or credentials)
+        description: Acceptance record reference (public; no personal data or credentials)
         required: true
         type: string
 permissions:
@@ -35,9 +35,8 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           if($env:APPROVED_SHA -cne $env:GITHUB_SHA -or $env:APPROVED_SHA -notmatch '^[a-f0-9]{40}$'){throw 'Exact approved commit required'}
-          if($env:ACCEPTANCE_REF -notmatch '^[A-Za-z0-9._/#-]{1,128}$'){throw 'Private acceptance reference required'}
-          $repo=gh api "repos/$env:GITHUB_REPOSITORY" | ConvertFrom-Json
-          if($LASTEXITCODE -ne 0 -or !$repo.private){throw 'Private repository required'}
+          if($env:ACCEPTANCE_REF -notmatch '^[A-Za-z0-9._/#-]{1,128}$'){throw 'Acceptance reference required'}
+          if($env:GITHUB_REPOSITORY -cne 'moyashimisosoup/sheet-forge'){throw 'Unexpected repository'}
           $runs=gh api "repos/$env:GITHUB_REPOSITORY/actions/workflows/test.yml/runs?head_sha=$env:GITHUB_SHA&event=push&branch=main&per_page=30" | ConvertFrom-Json
           if($LASTEXITCODE -ne 0){throw 'Cannot verify exact main CI'}
           $run=$runs.workflow_runs | Where-Object {$_.head_sha -eq $env:GITHUB_SHA -and $_.status -eq 'completed' -and $_.conclusion -eq 'success'} | Select-Object -First 1
@@ -130,10 +129,10 @@ jobs:
           if($p.ExitCode -ne 0){throw 'Smoke failed'}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: signed-private-setup
+          name: signed-setup
           path: signed-dist/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1
   draft:
     needs: signed-build
     runs-on: ubuntu-latest
@@ -142,9 +141,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: signed-private-setup
+          name: signed-setup
           path: signed-dist
-      - name: Create unpublished private evaluation release
+      - name: Create unpublished evaluation release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -152,7 +151,7 @@ jobs:
           SOURCE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GH_REPO" --jq .private)" = true
+          test "$GH_REPO" = moyashimisosoup/sheet-forge
           cd signed-dist
           sha256sum -c SETUP-SHA256.txt
           v="$(cat VERSION.txt)"
@@ -162,4 +161,4 @@ jobs:
             echo 'Release exists; refusing to overwrite.'
             exit 1
           fi
-          gh release create "$tag" "SheetForge-Setup-$v.exe" SETUP-SHA256.txt --target "$SOURCE_SHA" --draft --prerelease --title "Sheet Forge $v evaluation" --notes "Signed candidate; owner must verify signature, installation, update and approval before publishing privately."
+          gh release create "$tag" "SheetForge-Setup-$v.exe" SETUP-SHA256.txt --target "$SOURCE_SHA" --draft --prerelease --title "Sheet Forge $v evaluation" --notes "Signed candidate; owner must verify signature, installation, update and approval before publishing."

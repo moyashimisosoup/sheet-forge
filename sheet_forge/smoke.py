@@ -9,7 +9,7 @@ from unittest.mock import patch
 from openpyxl import Workbook, load_workbook
 from . import paste
 from .core import ForgeError
-from .evaluation_feed import Evaluation
+from .feed import Candidate
 from .gui import StudioApp
 from .plan import KIND_NAMES
 from .privacy import build_protected
@@ -252,9 +252,9 @@ def reminder_flow(app, simple, blocked):
 
 
 def update_flow(app, simple):
-    offer = Evaluation("0.1.99", 123, 234, "sha256:" + "a" * 64, 2000)
-    with answers(), patch("webbrowser.open", return_value=True) as browser, patch("sheet_forge.evaluation_feed.download") as download:
-        app.open_evaluation_page(offer.url)
+    offer = Candidate("0.1.99", 2000, "a" * 64)
+    with answers(), patch("webbrowser.open", return_value=True) as browser, patch("sheet_forge.feed.download") as download:
+        app.open_evaluation_page(offer.page)
         check(browser.call_count == 1, "distribution page")
         app.open_project(simple)
         app.open_evaluation_page()

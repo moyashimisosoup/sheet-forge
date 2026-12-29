@@ -1,4 +1,4 @@
-VERSION = "0.1.22"
+VERSION = "0.1.23"
 CHANNEL = "evaluation"
 # Leaving the evaluation channel is the owner's decision: it drops the "invented tables only" notice.
 EVALUATION = CHANNEL == "evaluation"
