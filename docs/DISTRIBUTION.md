@@ -1,4 +1,7 @@
 # APP-037 Windows 配布・更新基盤 v0.1.0
+
+初期の設計の記録。いまの配布と更新は [DISTRIBUTION_V2.md](DISTRIBUTION_V2.md) の最新の節に従う。
+
 2026-12-08 / 評価版。App Factory Windows Kit提案とKOMU DESK PR #39の契約を参照して個別実装。共通キットは未完成。
 - 日本語/英語 Inno Setup、HKCU、管理者権限不要、LocalAppData/Programs配下の専用空フォルダのみ選択可。既存登録先への上位版のみ許可。同版再導入と旧版上書きは評価版では拒否。Start Menu、任意Desktop、任意自動起動（既定OFF）。
 - 版別 versions/<version>/ に配置。更新時は旧版を上書きせず保持。Setupがショートカット/登録を更新。前版へのactive pointer自動復帰/正常起動後切替は未実装。旧版は更新時に残るが、標準アンインストールでは管理対象の実行ファイルを削除。Excel、設定、ローカル更新フォルダは削除しない。

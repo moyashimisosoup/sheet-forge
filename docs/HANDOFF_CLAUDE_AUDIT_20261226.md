@@ -1,7 +1,8 @@
 # APP-037 Sheet Forge — Claude Code 全体監査引継ぎ
 HANDOFF_READY / 2026-12-26 09:26 JST（会話時刻）
+当時の引継ぎの記録。リポジトリは2026-12-29から公開を前提にしている。
 ## 正本と基準
-Private: https://github.com/moyashimisosoup/sheet-forge
+https://github.com/moyashimisosoup/sheet-forge
 APP-037、App Factory Issue #27、work_id未照合（重複採番禁止）。
 開発 branch feature/m1-m2-synthetic-core、監査基準 HEAD 9d35ccb057d6286363ffe74006186bdb81576dc3、main/base de56e50b9cd7b8899b3725b44374e4fd14a540a0。PR #1 open/draft/未統合。v0.1.12 evaluation。CI https://github.com/moyashimisosoup/sheet-forge/actions/runs/48229932318 全3ジョブ成功。2026-12-26にPR・version・CI再照合済み。本書追加コミットは文書のみ。実機最終検収、正式署名、実認証更新、main統合は未確認/未実施。
 ## 自律的なローカル環境構築

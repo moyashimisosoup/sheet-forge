@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -44,16 +45,16 @@ class RequestTests(unittest.TestCase):
     def test_only_https_with_the_system_program_and_no_credential(self):
         command = feed._command("https://example.com/x", 5)
         self.assertEqual(Path(command[0]), Path(os.environ["SystemRoot"]) / "System32" / "curl.exe")
-        self.assertEqual(command[1], "-q")
-        for option in ("--proto", "--proto-redir"):
-            self.assertEqual(command[command.index(option) + 1], "=https")
-        self.assertFalse({"-k", "--insecure", "-u", "--user", "-H", "--header", "--netrc", "-n"} & set(command))
+        self.assertEqual(" ".join(command[1:]), "-q --silent --fail --location --max-redirs 3 --proto =https --proto-redir =https --connect-timeout 10"
+                         " --speed-limit 1000 --speed-time 30 --max-time 5 --user-agent SheetForge https://example.com/x")
         with patch.dict(os.environ, {"GH_TOKEN": "x", "GITHUB_TOKEN": "x", "CURL_CA_BUNDLE": "x", "SSL_CERT_FILE": "x", "SSLKEYLOGFILE": "x", "HTTPS_PROXY": "http://proxy"}):
             kept = {k.upper() for k in feed._environment()}
         self.assertFalse({"GH_TOKEN", "GITHUB_TOKEN", "CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSLKEYLOGFILE"} & kept)
         self.assertIn("HTTPS_PROXY", kept)
 
     def test_plain_http_is_refused_by_the_real_program(self):
+        # 1 is "unsupported protocol". 7 would mean that it tried to connect, 2 that an option is unknown.
+        self.assertEqual(subprocess.run(feed._command("http://127.0.0.1:9/x", 5), stdout=subprocess.DEVNULL, timeout=20).returncode, 1)
         with tempfile.TemporaryDirectory() as folder:
             self.assertRaises(UpdateError, feed._fetch, "http://127.0.0.1:9/x", Path(folder) / "x", 100, 5)
 

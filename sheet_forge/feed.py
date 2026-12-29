@@ -1,7 +1,8 @@
 """Opt-in update check against the public releases of one fixed GitHub repository.
 
 No sign-in, no credential and no workbook context. Windows' own curl.exe makes the two requests
-(the release list and one Setup), so the system certificates and proxy apply. The size and SHA-256
+(the release list and one Setup), so the system certificates apply. A proxy is used only when the
+usual environment variables name one, not from the Windows settings page. The size and SHA-256
 that GitHub reports for the asset decide whether the file is kept. Nothing here runs the file.
 """
 import ctypes
@@ -60,7 +61,7 @@ def _curl():
 def _command(url, timeout):
     # -q comes first: a personal .curlrc must not add options.
     return [str(_curl()), "-q", "--silent", "--fail", "--location", "--max-redirs", "3", "--proto", "=https", "--proto-redir", "=https",
-            "--connect-timeout", "10", "--max-time", str(timeout), "--user-agent", "SheetForge", url]
+            "--connect-timeout", "10", "--speed-limit", "1000", "--speed-time", "30", "--max-time", str(timeout), "--user-agent", "SheetForge", url]
 
 
 def _environment():

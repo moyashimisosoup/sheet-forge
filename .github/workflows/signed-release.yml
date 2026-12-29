@@ -132,7 +132,7 @@ jobs:
           name: signed-setup
           path: signed-dist/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1
   draft:
     needs: signed-build
     runs-on: ubuntu-latest

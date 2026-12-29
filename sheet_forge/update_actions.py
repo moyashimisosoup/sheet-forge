@@ -69,8 +69,8 @@ class UpdateActions:
                 self.root.after(100,poll);return
             self.update_busy=False
             if not ok:
-                self.status.set("更新を確認できませんでした。インターネットへの接続を確かめてください。")
-                if not automatic and messagebox.askyesno("最新版の確認","新しい版があるかを確認できませんでした。インターネットへの接続を確かめてください。\n\nブラウザーで配布ページを開きますか？"):
+                self.status.set("更新を確認できませんでした。接続を確かめるか、時間をおいてもう一度お試しください。")
+                if not automatic and messagebox.askyesno("最新版の確認","新しい版があるかを確認できませんでした。インターネットへの接続を確かめてください。つながっているときは、配布元が混み合っていることがあります。時間をおいて、もう一度お試しください。\n\nブラウザーで配布ページを開きますか？"):
                     self.open_evaluation_page()
                 return
             self.online_candidate=c
