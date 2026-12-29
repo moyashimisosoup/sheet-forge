@@ -27,6 +27,8 @@ Setupに署名しても、新しいファイルは評判がたまるまでSmartS
 - https://www.ssl.com/guide/esigner-pricing-for-code-signing/
 - https://signpath.org/terms
 
+個人で出すときの条件と未確認の点は [store/INDIVIDUAL.md](store/INDIVIDUAL.md) にまとめた。
+
 ## 配る相手を絞る方法（Store）
 
 - 限定公開（Private audience）: 指定した人だけが見られる。相手には個人のMicrosoftアカウントが要る。職場や学校のアカウントは使えない。
