@@ -7,14 +7,12 @@ $name='SheetForge.CiOnly'
 $subject=(Get-Item -LiteralPath "Cert:\CurrentUser\My\$Thumbprint").Subject
 $work=Join-Path $env:RUNNER_TEMP 'sheetforge-msix'
 New-Item -ItemType Directory $work | Out-Null
-python tools/msix.py $App "$work\layout" --name $name --publisher $subject --display-publisher 'Sheet Forge CI'
-if($LASTEXITCODE -ne 0){throw 'Layout failed'}
-$tools=Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin') -Directory | Where-Object {Test-Path "$($_.FullName)\x64\makeappx.exe"} | Sort-Object Name -Descending | Select-Object -First 1
-if(!$tools){throw 'Windows SDK unavailable'}
 $msix="$work\SheetForge.msix"
-& "$($tools.FullName)\x64\makeappx.exe" pack /d "$work\layout" /p $msix /h SHA256 | Select-Object -Last 3
-if($LASTEXITCODE -ne 0){throw 'makeappx failed'}
-& "$($tools.FullName)\x64\signtool.exe" sign /sha1 $Thumbprint /s My /fd SHA256 $msix
+./installer/pack-msix.ps1 -App $App -Out $msix -Name $name -Publisher $subject -DisplayPublisher 'Sheet Forge CI' -Work $work
+if(!(Test-Path "$work\layout\resources.pri")){throw 'Missing resource index'}
+$sign=Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin') -Filter signtool.exe -Recurse | Where-Object {$_.FullName -match '\\x64\\signtool\.exe$'} | Sort-Object FullName -Descending | Select-Object -First 1
+if(!$sign){throw 'signtool unavailable'}
+& $sign.FullName sign /sha1 $Thumbprint /s My /fd SHA256 $msix
 if($LASTEXITCODE -ne 0){throw 'Package signing failed'}
 Add-AppxPackage -Path $msix
 $package=Get-AppxPackage -Name $name

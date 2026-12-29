@@ -25,7 +25,7 @@ from .schema_import import load_schema
 from .studio import load_project
 from .theme import ACCENT, ACCENT_LINE, ACCENT_SOFT, CARD, LINE, Theme
 from .update_actions import UpdateActions
-from .version import TRUSTED_SIGNER_SHA256, VERSION
+from .version import EVALUATION, SUFFIX, TRUSTED_SIGNER_SHA256, VERSION
 
 PREVIEW_ROWS = 30
 MENU_KINDS = ("name", "kana", "email", "phone", "address", "postal", "id", "serial", "category", "number", "date", "datetime", "time", "bool", "text", "blank")
@@ -48,7 +48,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
 
     def __init__(self, root):
         self.root = root
-        root.title(f"Sheet Forge {VERSION}（評価版）")
+        root.title(f"Sheet Forge {VERSION}{SUFFIX}")
         self.theme = Theme(root)
         self.install()
         self.pending_update = self.notified_update = self.online_candidate = self.online_checked = None
@@ -113,7 +113,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         self.licenses = Path(sys.executable).parent / "THIRD_PARTY_NOTICES.txt"
         if getattr(sys, "frozen", False) and self.licenses.is_file():
             menu.add_command(label="使用しているソフトウェアのライセンス", command=lambda: os.startfile(str(self.licenses)))
-        menu.add_command(label=f"バージョン {VERSION}（評価版）", state="disabled")
+        menu.add_command(label=f"バージョン {VERSION}{SUFFIX}", state="disabled")
 
     def _update_menu(self, menu):
         menu.add_command(label="新しい版を確認する", command=self.check_online)
@@ -143,7 +143,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         row.pack()
         ttk.Button(row, text="ファイルを選ぶ", style="Card.Quiet.TButton", command=self.open).pack(side="left", padx=px(6))
         ttk.Button(row, text="見本の表で試す", style="Card.Quiet.TButton", command=self.try_sample).pack(side="left", padx=px(6))
-        ttk.Label(outer, text="元の表は変わりません。貼り付けた内容を外部に送ることもありません。\n評価版のため、実在の個人情報ではなく、架空の表でお試しください。", style="Card.Hint.TLabel", justify="center").pack(side="bottom")
+        ttk.Label(outer, text="元の表は変わりません。貼り付けた内容を外部に送ることもありません。" + ("\n評価版のため、実在の個人情報ではなく、架空の表でお試しください。" if EVALUATION else ""), style="Card.Hint.TLabel", justify="center").pack(side="bottom")
 
     def _result_page(self, page):
         px, pad = self.theme.px, self.theme.pad
@@ -352,6 +352,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
     # --- generation ------------------------------------------------------------------
     def invalidate(self):
         self.candidate = self.report = self.saved = None
+        self.status.set("")  # "Saved" would be about the previous result.
 
     def row_request(self):
         """(rows or None, per-table rows, notes)"""
@@ -465,7 +466,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         else:
             hidden = sum(1 for r in self.project.regions for f in r.fields
                          if f.label and (rule := self.used.get((r.key, f.column))) and rule.kind != "remove" and not rule.approved_label)
-            text += f"項目名は、{hidden}列を隠しています。" if hidden else "項目名は元のままです。"
+            text += f"項目名は、{hidden}列分を隠しています。" if hidden else "項目名は元のままです。"
         notes = self.notes + [REMARKS[x] for x in self.project.remarks if x in REMARKS] + self.result_notes
         return text + ("\n" + "".join(notes[:4]) if notes else "")
 
@@ -634,6 +635,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         self.regenerate()
 
     def open_detail(self, r=None, f=None):
+        self.status.set("")
         self.show_page(1)
         index = self.project.regions.index(r) if r else max(0, self.output_choice.current())
         self.sheets.selection_clear(0, "end")

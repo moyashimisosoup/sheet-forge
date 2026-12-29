@@ -9,6 +9,9 @@ from openpyxl import Workbook
 from sheet_forge import update, update_actions
 from sheet_forge.fixture import create
 from sheet_forge.gui import StudioApp
+from sheet_forge.plan import kind_name
+from sheet_forge.privacy import build_protected
+from sheet_forge.version import CHANNEL
 from tools.build_files import details
 
 
@@ -43,6 +46,44 @@ class QuestionTests(unittest.TestCase):
         self.assertEqual(self.app.output_choice.current(), 0)
         self.app.skip_questions()
         self.assertFalse(any("？" in v for v in self.second_row()))
+
+    def test_protected_mode_shows_what_it_does_and_ends_with_the_table(self):
+        path = self.folder / "synthetic.xlsx"
+        create(path)
+        app = self.app
+        app.open_project(path)
+        app.status.set("ダミーデータを保存しました。")
+        app.open_detail()
+        self.assertEqual(app.status.get(), "")
+        app.mode.set("機密構造保護")
+        app.change_mode()
+        rows = [app.table.item(i, "values") for i in app.table.get_children()]
+        self.assertEqual({v[4] for v in rows}, {"隠す"})
+        shown = [v[2] for v in rows]
+        _, report = build_protected(app.project)
+        made = [r for s in report["output_schema"]["sheets"] for r in s["regions"]][app.project.regions.index(app.active)]
+        self.assertEqual(shown, [kind_name(f["kind"], ("",)) for f in made["fields"]])
+        self.assertTrue({"日付", "数値"} & set(shown))
+        self.assertEqual(str(app.edit_columns_btn.cget("state")), "disabled")
+        app.mode.set("標準")
+        app.change_mode()
+        self.assertIn("残す", {app.table.item(i, "values")[4] for i in app.table.get_children()})
+        app.mode.set("機密構造保護")
+        app.change_mode()
+        app.reset()
+        app.open_project(path)
+        self.assertEqual((str(app.edit_columns_btn.cget("state")), bool(app.edit_hint.get())), ("normal", True))
+
+    def test_evaluation_build_says_so(self):
+        """Dropping these notices is the owner's decision, so it has to be made here as well."""
+        def texts(widget):
+            for child in widget.winfo_children():
+                if child.winfo_class() == "TLabel":
+                    yield str(child.cget("text"))
+                yield from texts(child)
+        self.assertEqual(CHANNEL, "evaluation")
+        self.assertIn("（評価版）", self.root.title())
+        self.assertTrue(any("架空の表でお試しください" in t for t in texts(self.root)))
 
     def test_blocked_table_offers_only_the_way_out(self):
         path = self.folder / "blocked.xlsx"

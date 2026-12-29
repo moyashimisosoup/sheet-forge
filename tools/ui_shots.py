@@ -34,7 +34,8 @@ def png(path, width, height, bgra):
     path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b""))
 
 
-def capture(window, path):
+def capture(window, path, frame=True):
+    """Save the window. Without the frame the invisible resize border, drawn black, is cut off."""
     window.update_idletasks()
     window.update()
     user, gdi = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
@@ -55,7 +56,15 @@ def capture(window, path):
         info = struct.pack("<IiiHHIIiiII", 40, w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
         data = ctypes.create_string_buffer(w * h * 4)
         gdi.GetDIBits(mem, bmp, 0, h, data, info, 0)
-        png(path, w, h, data.raw)
+        pixels = data.raw
+        if not frame:
+            seen = wintypes.RECT()
+            ctypes.WinDLL("dwmapi").DwmGetWindowAttribute(hwnd, 9, ctypes.byref(seen), ctypes.sizeof(seen))  # DWMWA_EXTENDED_FRAME_BOUNDS
+            x, y, right, bottom = seen.left - rect.left + 1, seen.top - rect.top, seen.right - rect.left - 1, seen.bottom - rect.top - 1  # One more pixel is the border.
+            pixels = b"".join(pixels[(row * w + x) * 4:(row * w + right) * 4] for row in range(y, bottom))
+            w, h = right - x, bottom - y
+        png(path, w, h, pixels)
+        return w, h
     finally:
         gdi.SelectObject(mem, old)
         gdi.DeleteObject(bmp)
