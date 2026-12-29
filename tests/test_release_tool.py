@@ -77,6 +77,11 @@ class ReleaseToolTests(unittest.TestCase):
         self.assertEqual(len(created), 1)
         return created[0]
 
+    def test_commit_must_be_a_full_hash(self):
+        with patch.object(release, "gh", side_effect=AssertionError("asked GitHub")):
+            for commit in ("", "main", "c" * 39, "C" * 40, "c" * 40 + "/../x"):
+                self.assertRaises(SystemExit, release.tree, commit)
+
     def test_only_a_draft_is_made(self):
         made = self.draft(releases=["v0.1.29-evaluation"], tags=["v0.1.30-evaluation-x"])
         self.assertEqual(made[2], "v0.1.30-evaluation")
