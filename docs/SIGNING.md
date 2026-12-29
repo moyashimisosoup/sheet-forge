@@ -11,9 +11,14 @@
 | Microsoft Store（MSIX） | 登録無料 | 使える見込み（約200の市場。日本の明記は未確認） | 審査がある。職場のPCでStoreが禁止されていると入れられない |
 | SSL.com の個人向け証明書とクラウド署名 | 署名サービスが年180ドルから。証明書代は別（未確認） | 国の条件は未確認 | 証明書は最長458日。更新のたびに、アプリに固定した署名者の値が変わる |
 | Azure Artifact Signing | 月9.99ドルから | 使えない（個人は米国とカナダだけ） | 法人なら日本も対象 |
-| SignPath Foundation | 無料 | 使える見込み | オープンソースのライセンスが条件。リポジトリは公開になったが、ライセンスが未設定。審査がある |
+| SignPath Foundation | 無料 | 国の条件は記載なし（未確認） | 全部品がOSI承認のライセンスであること、署名したい形での公開が済んでいること、GitHubとSignPathの多要素認証、署名方針の掲載、公開ごとの手動承認が条件。評判も審査され、受理の保証はない。署名者名は「SignPath Foundation」になる |
+| Certum Open Source Code Signing | クラウド版49ユーロ（2026-12-29の表示） | 国の条件は記載なし（未確認） | 本人の氏名が証明書に載る。身分証と請求書が要る。オープンソースが条件。CIから自動で署名できるかは未確認 |
+
+Setupに署名しても、新しいファイルは評判がたまるまでSmartScreenの警告が出ることがある。EV証明書でも同じ。Storeから入れる場合は出ない。
 
 出典:
+- https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation
+- https://shop.certum.eu/open-source-code-signing-on-simplysign.html
 - https://learn.microsoft.com/en-us/windows/apps/publish/whats-new-individual-developer
 - https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/choose-distribution-path
 - https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/visibility-options
