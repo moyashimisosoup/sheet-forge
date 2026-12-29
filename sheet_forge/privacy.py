@@ -28,6 +28,10 @@ def risks(project):
 def ensure_exportable(project):
     if "decision_block" in project.notices:raise ForgeError("Admissions decision workbook blocked")
 
+def protected_kind(kind):
+    """What the protected mode puts in a column of this kind."""
+    return kind if kind in {"number","date","datetime","time","bool"} else "text"
+
 def protected_project(project):
     """Keep only sheet/table grouping, field count and broad storage families.
     No source names, offsets, styles, choices, ID formats, relationships or row counts.
@@ -37,7 +41,7 @@ def protected_project(project):
     for r in project.regions:
         fields=[]
         for i,f in enumerate(r.fields,1):
-            kind=f.kind if f.kind in {"number","date","datetime","time","bool"} else "text"
+            kind=protected_kind(f.kind)
             fields.append(Field(i,kind,"General","",15,"",header_style=SafeStyle(bold=True)))
         regions.append(Region(r.sheet,1,1,len(fields),11,"",tuple(fields),header_depth=1,
                               visible_rows=10,region_id=r.key,header_heights=(15,),data_height=15))

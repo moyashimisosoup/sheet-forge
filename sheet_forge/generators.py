@@ -68,7 +68,8 @@ def varied(kind,n,parsed,salt=0,person=0):
         ka=("タロウ","ハナコ","アオイ","レン","ユイ","ハル","リン","ミナト")
         i=(n-1+person*3)%len(jp)  # Another person on the same row has another given name.
         # Numbers above 1000 are only used to get away from source text: change the fixed part too.
-        family=("見本" if n>1000 else "架空") if kind=="name" else ("ミホン" if n>1000 else "カクウ")
+        block=min((n-1)//1000,3)
+        family=(("架空","見本","例示","仮名") if kind=="name" else ("カクウ","ミホン","レイジ","カメイ"))[block]
         given=(jp if kind=="name" else ka)[i]
         if parsed:return f"{family if parsed[0]=='family' else given}{n:04d}"
         return f"{family} {given}{n:04d}"

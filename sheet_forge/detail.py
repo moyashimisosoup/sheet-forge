@@ -6,7 +6,7 @@ from openpyxl.utils import get_column_letter
 from .desktop import table
 from .messages import explain
 from .plan import KIND_NAMES, default_rules, keep_formula, kind_name, options_for, short
-from .privacy import notices, risks
+from .privacy import notices, protected_kind, risks
 from .studio import Rule, load_project, scan_layouts
 
 EDIT_HINT = "列をダブルクリックしても変更できます。"
@@ -195,7 +195,7 @@ class DetailSettings:
 
     def column_row(self, f):
         # The protected mode leaves the choices aside: show what it does instead.
-        rule = Rule("text") if self.mode.get() == "機密構造保護" else self.rule_of(self.active, f)
+        rule = Rule(protected_kind(f.kind)) if self.mode.get() == "機密構造保護" else self.rule_of(self.active, f)
         return (get_column_letter(f.column), " ".join(f.label.split()), kind_name(rule.kind, (rule.parameters,)), rule.pattern,
                 "残す" if rule.approved_label else "隠す", rule.link)
 

@@ -1,8 +1,10 @@
 """Ordinary rosters and questionnaires must finish without any setting."""
 import io
+import tempfile
 import unittest
 from datetime import date
-from openpyxl import load_workbook
+from pathlib import Path
+from openpyxl import Workbook, load_workbook
 from sheet_forge.core import ForgeError, MAX_LABEL
 from sheet_forge.inference import _text, classify, simple_format, formula_kind
 from sheet_forge.core import SAFE_FORMATS
@@ -233,6 +235,21 @@ class RepeatedValueTests(unittest.TestCase):
                 ("住所", ["市内", "市外"] * 4, "category"), ("住所", ["同じ", "別"] * 4, "category")):
             with self.subTest(label=label, value=values[0]):
                 self.assertEqual(_text(label, values, "")[0], expected)
+
+    def test_readings_that_look_like_our_own_do_not_stop_the_table(self):
+        w = Workbook()
+        w.active.append(["氏名", "フリガナ"])
+        for i in range(8):
+            w.active.append([("見本 太郎", "架空 花子")[i % 2], ("ミホン タロウ", "カクウ ハナコ")[i % 2]])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "synthetic.xlsx"
+            w.save(path)
+            project = load_project(path, auto=True)
+        raw, _, _, _ = finish(project, 10, default_rules(project))
+        cells = [str(c) for row in load_workbook(io.BytesIO(raw)).active.iter_rows(values_only=True) for c in row]
+        self.assertFalse({"見本 太郎", "架空 花子"} & set(cells))
+        for source in ("ミホン タロウ", "カクウ ハナコ"):  # Long enough for the residue check to look inside a cell.
+            self.assertFalse([c for c in cells if source in c])
 
 
 if __name__ == "__main__":
