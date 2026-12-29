@@ -6,7 +6,7 @@ import time
 import webbrowser
 import tkinter as tk
 from tkinter import ttk, messagebox
-from . import update, private_feed, evaluation_feed
+from . import feed, update
 from .version import VERSION, TRUSTED_SIGNER_SHA256
 
 
@@ -33,7 +33,7 @@ class UpdateActions:
     """Mixin for StudioApp. Expects root, project, status, input_busy and update_btn."""
 
     def change_online(self):
-        if self.online_check.get() and not messagebox.askyesno("更新通信","起動中に新しい版があるかを自動で確認します。\n\n表を開いていないときだけ、GitHub CLIにあるmoyashimisosoupのログインを使って配布元に問い合わせます。ログイン情報は保存しません。表の内容も送りません。有効にしますか？"):
+        if self.online_check.get() and not messagebox.askyesno("更新通信","起動中に新しい版があるかを自動で確認します。\n\n表を開いていないときだけ、GitHubの配布ページに問い合わせます。表の内容は送りません。有効にしますか？"):
             self.online_check.set(False)
         try: update.set_online(self.online_check.get())
         except Exception:
@@ -43,11 +43,11 @@ class UpdateActions:
     def open_evaluation_page(self,url=None):
         if self.project is not None or self.update_busy or self.input_busy:
             messagebox.showinfo("更新","作業中は更新できません。「別の表で作る」で最初の画面に戻ってください。");return
-        # Only a fixed Actions page or a typed, validated CI artifact URL.
-        target=evaluation_feed.RUNS_URL if url is None else url
-        if target!=evaluation_feed.RUNS_URL and not target.startswith("https://github.com/"+private_feed.REPO+"/actions/runs/"):
+        # Only the fixed releases page or one release on it.
+        target=feed.RELEASES_URL if url is None else url
+        if target!=feed.RELEASES_URL and not target.startswith(feed.RELEASES_URL+"/tag/"):
             return
-        if not messagebox.askyesno("配布ページ","ブラウザーで配布ページ（GitHub）を開きます。非公開のページなので、moyashimisosoupでログインしてください。開きますか？"):return
+        if not messagebox.askyesno("配布ページ","ブラウザーで配布ページ（GitHub）を開きますか？"):return
         try:
             if not webbrowser.open(target,new=2):raise RuntimeError()
         except Exception:messagebox.showerror("更新","ブラウザーを開けませんでした。")
@@ -56,17 +56,12 @@ class UpdateActions:
         if self.project is not None or self.update_busy or self.input_busy:
             if not automatic: messagebox.showinfo("更新","作業中は更新できません。「別の表で作る」で最初の画面に戻ってください。")
             return
-        if not automatic and not self.online_check.get():
-            if not messagebox.askyesno("更新通信","GitHub CLIにあるmoyashimisosoupのログインを使って、配布元に新しい版があるかを問い合わせます。ログイン情報は保存しません。表の内容も送りません。確認しますか？"): return
         self.update_busy=True
         self.status.set("新しい版があるかを確認しています…")
         q=queue.Queue()
         def worker():
             try:
-                # Unsigned evaluation builds cannot apply signed updates until a pin is installed.
-                candidate=twice(private_feed.check) if TRUSTED_SIGNER_SHA256 else None
-                if candidate is not None:q.put((True,candidate))
-                else:q.put((True,twice(evaluation_feed.check)))
+                q.put((True,twice(feed.check)))
             except Exception:q.put((False,None))
         def poll():
             try:ok,c=q.get_nowait()
@@ -74,8 +69,8 @@ class UpdateActions:
                 self.root.after(100,poll);return
             self.update_busy=False
             if not ok:
-                self.status.set("更新を確認できませんでした。通信と、GitHub CLIのログインを確かめてください。")
-                if not automatic and messagebox.askyesno("最新版の確認","新しい版があるかを確認できませんでした。GitHub CLIにmoyashimisosoupでログインしているかを確かめてください。\n\nブラウザーで配布ページを開きますか？"):
+                self.status.set("更新を確認できませんでした。インターネットへの接続を確かめてください。")
+                if not automatic and messagebox.askyesno("最新版の確認","新しい版があるかを確認できませんでした。インターネットへの接続を確かめてください。\n\nブラウザーで配布ページを開きますか？"):
                     self.open_evaluation_page()
                 return
             self.online_candidate=c
@@ -87,27 +82,25 @@ class UpdateActions:
             self.status.set(f"新しい版 v{c.version} があります。")
             self.update_btn.configure(text=f"v{c.version} に更新できます")
             if automatic:return
-            if isinstance(c,evaluation_feed.Evaluation):
+            if not TRUSTED_SIGNER_SHA256:  # Unsigned evaluation builds are installed by hand.
                 if messagebox.askyesno("新しい版",f"新しい版 v{c.version} があります。ダウンロードしますか？\n\n配布元のファイルと同じかどうかは、自動で確かめます。インストールは、ダウンロードのあとにご自身で行います。"):
                     self.download_evaluation(c)
                 return
             if not update.installed():
                 messagebox.showinfo("更新","更新は、インストールしたSheet Forgeから行ってください。");return
-            if not TRUSTED_SIGNER_SHA256:
-                messagebox.showwarning("更新","この版では、署名付きの更新を使えません。");return
             if messagebox.askyesno("更新",f"v{c.version} に更新しますか？\n\nダウンロードして署名を確かめたあと、アプリを閉じて更新を始めます。"):
                 self.download_online(c)
         threading.Thread(target=worker,daemon=True).start()
         self.root.after(100,poll)
 
     def download_evaluation(self,c):
-        if self.project is not None or self.update_busy or self.input_busy or not isinstance(c,evaluation_feed.Evaluation):return
+        if self.project is not None or self.update_busy or self.input_busy or not isinstance(c,feed.Candidate):return
         self.update_busy=True
         q=queue.Queue()
         self.status.set(f"v{c.version} をダウンロードしています…")
         self.update_btn.configure(text="ダウンロード中…",state="disabled")
         def worker():
-            try:q.put((True,twice(lambda:evaluation_feed.download(c))))
+            try:q.put((True,twice(lambda:feed.download(c))))
             except Exception as exc:q.put((False,exc))
         def poll():
             try:ok,p=q.get_nowait()
@@ -125,17 +118,17 @@ class UpdateActions:
                 if isinstance(p,update.SpaceError):
                     messagebox.showwarning("ダウンロードできませんでした",reason(p,""))
                 elif messagebox.askyesno("ダウンロードできませんでした","通信が途切れたか、配布元と同じファイルだと確かめられませんでした。\n\nブラウザーで配布ページを開きますか？"):
-                    self.open_evaluation_page(c.url)
+                    self.open_evaluation_page(c.page)
         threading.Thread(target=worker,daemon=True).start()
         self.root.after(100,poll)
 
     def download_online(self,c):
-        if self.project is not None or self.update_busy or self.input_busy or not isinstance(c,private_feed.Candidate):return
+        if self.project is not None or self.update_busy or self.input_busy or not isinstance(c,feed.Candidate):return
         self.update_busy=True
         q=queue.Queue()
         self.status.set(f"v{c.version} をダウンロードしています…")
         def worker():
-            try:q.put((True,update.stage(twice(lambda:private_feed.download(c)))))
+            try:q.put((True,update.stage(twice(lambda:feed.download(c,signed=True)))))
             except Exception as exc:q.put((False,exc))
         def poll():
             try:ok,p=q.get_nowait()
