@@ -133,10 +133,13 @@ class DefaultFlow(unittest.TestCase):
 
     def test_own_output_can_be_read_again(self):
         _, _, w, _ = self.run_default(h.captioned)
+        self.assertEqual(w.properties.creator, "Dummy Table Maker")
         path = h.book(self, lambda _: None).with_name("again.xlsx")
-        w.save(path)
-        project = load_project(path, auto=True)
-        self.assertIn("own_output", project.remarks)
+        for creator in ("Sheet Forge", "Dummy Table Maker"):  # Files made before the new name count as well.
+            w.properties.creator = creator
+            w.save(path)
+            project = load_project(path, auto=True)
+            self.assertIn("own_output", project.remarks)
         raw, _, _, _ = finish(project, 10, default_rules(project))
         self.assertTrue(raw)
 

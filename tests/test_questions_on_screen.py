@@ -83,7 +83,10 @@ class QuestionTests(unittest.TestCase):
                 yield from texts(child)
         self.assertEqual((CHANNEL, NAME), ("stable", "Dummy Table Maker"))
         self.assertEqual(self.root.title(), f"Dummy Table Maker {VERSION}")
-        shown = list(texts(self.root))
+        menu = self.app.menu
+        entries = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1) if menu.type(i) != "separator"]
+        self.assertIn(f"バージョン {VERSION}", entries)
+        shown = [*texts(self.root), *entries]
         self.assertIn("Dummy Table Maker", shown)
         self.assertFalse([t for t in shown if "評価版" in t or "Sheet Forge" in t])
         other = tk.Tk()

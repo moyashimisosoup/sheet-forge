@@ -58,4 +58,4 @@ GitHub CLIに複数のログインがあっても、更新の確認と取得で�
 - 公開の手順: 開発ブランチのCIが成功したあと、`python tools/release.py 実行番号 説明.md` で下書きを作る。内容を確かめてから下書きを公開する。同じ版は置き換えない。
 
 ## v1.0.0
-正式版はMicrosoft Storeだけで配る。`CHANNEL = "stable"` のときは、CIでSetupの導入、更新、削除の試験は続けるが、Setupを成果物として残さない。`tools/release.py` も正式版では止まる。評価版を再び出すときは、`CHANNEL` を `evaluation` に戻した枝から作る。その場合は、名前が長くなった分、最小の窓で「更新を確認」が切れるので直す。
+正式版はMicrosoft Storeだけで配る。`CHANNEL = "stable"` のときは、CIでSetupの導入、更新、削除の試験は続けるが、Setupを成果物として残さない。アプリ本体のzip（`SheetForge-1.0.0-stable-windows`）は、提出用MSIXの材料として7日間残す。`tools/release.py` も正式版では止まる。評価版を再び出すときは、`CHANNEL` を `evaluation` に戻した枝から作る。その場合は、名前が長くなった分、最小の窓で「更新を確認」が切れるので直す。

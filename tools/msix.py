@@ -13,7 +13,7 @@ from xml.sax.saxutils import quoteattr, escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sheet_forge.icon import png
-from sheet_forge.version import EVALUATION, NAME, VERSION
+from sheet_forge.version import NAME, VERSION
 
 # The unplated names keep Windows from drawing a coloured square behind the icon on the taskbar.
 SIZES = (16, 24, 32, 48, 256)

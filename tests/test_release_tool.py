@@ -38,7 +38,7 @@ class ReleaseToolTests(unittest.TestCase):
         """Run the tool against an invented GitHub. Returns the arguments of the release that was created, or None."""
         data, name = b"synthetic setup", "SheetForge-0.1.30-evaluation-setup"
         digest = hashlib.sha256(data).hexdigest()
-        state = {"artifacts": [{"name": name, "expired": False}, {"name": "SheetForge-evaluation-windows", "expired": False}], "releases": [], "tags": [],
+        state = {"artifacts": [{"name": name, "expired": False}, {"name": "SheetForge-0.1.30-evaluation-windows", "expired": False}], "releases": [], "tags": [],
                  "trees": {"a" * 40: "same", "c" * 40: "same"}, "conclusion": "success", "evaluation": True, **changes}
         created = []
 
