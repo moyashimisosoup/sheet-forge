@@ -80,7 +80,7 @@ class DownloadTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         self.releases, self.data, self.asked = [release()], DATA, []
-        for name, value in (("inbox", lambda: self.root), ("_fetch", self.fetch), ("high_water", lambda: "0.1.23")):
+        for name, value in (("CHANNEL", "evaluation"), ("inbox", lambda: self.root), ("_fetch", self.fetch), ("high_water", lambda: "0.1.23")):
             patcher = patch.object(feed, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -125,6 +125,10 @@ class DownloadTests(unittest.TestCase):
         self.assertRaises(UpdateError, feed.download, found)
         self.assertRaises(UpdateError, feed.download, "https://example.com/x.exe")
         self.assertNotIn(found.url, self.asked)
+
+    def test_the_stable_version_never_asks(self):
+        with patch.object(feed, "CHANNEL", "stable"), patch.object(feed, "_fetch", side_effect=AssertionError):
+            self.assertRaises(UpdateError, feed.check)
 
     def test_full_drive_and_unreadable_answer(self):
         found = feed.check()

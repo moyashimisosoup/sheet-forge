@@ -39,7 +39,7 @@ class ReleaseToolTests(unittest.TestCase):
         data, name = b"synthetic setup", "SheetForge-0.1.30-evaluation-setup"
         digest = hashlib.sha256(data).hexdigest()
         state = {"artifacts": [{"name": name, "expired": False}, {"name": "SheetForge-evaluation-windows", "expired": False}], "releases": [], "tags": [],
-                 "trees": {"a" * 40: "same", "c" * 40: "same"}, "conclusion": "success", **changes}
+                 "trees": {"a" * 40: "same", "c" * 40: "same"}, "conclusion": "success", "evaluation": True, **changes}
         created = []
 
         def gh(*args):
@@ -68,7 +68,7 @@ class ReleaseToolTests(unittest.TestCase):
             else:
                 answer = {"tree": {"sha": state["trees"][path.removeprefix("git/commits/")]}}
             return json.dumps(answer).encode()
-        with patch.object(release, "gh", gh), patch("builtins.print"):
+        with patch.object(release, "gh", gh), patch.object(release, "EVALUATION", state["evaluation"]), patch("builtins.print"):
             try:
                 release.main(7, Path("notes.md"))
             except SystemExit:
@@ -92,7 +92,7 @@ class ReleaseToolTests(unittest.TestCase):
     def test_doubtful_states_stop_before_anything_is_made(self):
         setup = {"name": "SheetForge-0.1.30-evaluation-setup", "expired": False}
         for state in ({"artifacts": []}, {"artifacts": [setup, setup]}, {"artifacts": [{**setup, "expired": True}]}, {"releases": ["v0.1.30-evaluation"]},
-                      {"tags": ["v0.1.30-evaluation"]}, {"trees": {"a" * 40: "one", "c" * 40: "other"}}, {"conclusion": "failure"}):
+                      {"tags": ["v0.1.30-evaluation"]}, {"trees": {"a" * 40: "one", "c" * 40: "other"}}, {"conclusion": "failure"}, {"evaluation": False}):
             with self.subTest(state=state):
                 self.assertIsNone(self.draft(**state))
         with patch.object(release, "TRUSTED_SIGNER_SHA256", "a" * 64):

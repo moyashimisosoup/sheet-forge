@@ -11,7 +11,7 @@ from sheet_forge.fixture import create
 from sheet_forge.gui import StudioApp
 from sheet_forge.plan import kind_name
 from sheet_forge.privacy import build_protected
-from sheet_forge.version import CHANNEL
+from sheet_forge.version import CHANNEL, NAME, VERSION
 from tools.build_files import details
 
 
@@ -74,16 +74,25 @@ class QuestionTests(unittest.TestCase):
         app.open_project(path)
         self.assertEqual((str(app.edit_columns_btn.cget("state")), bool(app.edit_hint.get())), ("normal", True))
 
-    def test_evaluation_build_says_so(self):
-        """Dropping these notices is the owner's decision, so it has to be made here as well."""
+    def test_only_an_evaluation_build_says_so(self):
+        """Dropping these notices was the owner's decision (2027-01-01), so it is written here as well."""
         def texts(widget):
             for child in widget.winfo_children():
                 if child.winfo_class() == "TLabel":
                     yield str(child.cget("text"))
                 yield from texts(child)
-        self.assertEqual(CHANNEL, "evaluation")
-        self.assertIn("（評価版）", self.root.title())
-        self.assertTrue(any("架空の表でお試しください" in t for t in texts(self.root)))
+        self.assertEqual((CHANNEL, NAME), ("stable", "Dummy Table Maker"))
+        self.assertEqual(self.root.title(), f"Dummy Table Maker {VERSION}")
+        shown = list(texts(self.root))
+        self.assertIn("Dummy Table Maker", shown)
+        self.assertFalse([t for t in shown if "評価版" in t or "Sheet Forge" in t])
+        other = tk.Tk()
+        self.addCleanup(other.destroy)
+        other.withdraw()
+        with patch("sheet_forge.gui.EVALUATION", True), patch("sheet_forge.gui.SUFFIX", "（評価版）"):
+            StudioApp(other)
+        self.assertIn("（評価版）", other.title())
+        self.assertTrue(any("架空の表でお試しください" in t for t in texts(other)))
 
     def test_blocked_table_offers_only_the_way_out(self):
         path = self.folder / "blocked.xlsx"
@@ -145,5 +154,5 @@ class UpdateRetryTests(unittest.TestCase):
 class DetailsTests(unittest.TestCase):
     def test_version_resource_names_the_product_and_version(self):
         text = details("SheetForge", "1.2.3")
-        for part in ("filevers=(1, 2, 3, 0)", "'ProductName', 'Sheet Forge'", "'ProductVersion', '1.2.3'", "'SheetForge.exe'"):
+        for part in ("filevers=(1, 2, 3, 0)", "'ProductName', 'Dummy Table Maker'", "'ProductVersion', '1.2.3'", "'SheetForge.exe'"):
             self.assertIn(part, text)

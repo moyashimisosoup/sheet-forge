@@ -23,6 +23,7 @@ from .relations import compute, relations
 from .layout import find_tables, header_doubt, header_text, overlap as _overlap, header_depth as _header_depth
 from .styles import SafeStyle, capture, apply, apply_like, height
 from .formula import template,translate
+from .version import NAME
 from .core import (ForgeError, MAX_ARCHIVE, MAX_ROWS, MAX_COLS, MAX_CELLS,
                    MAX_SHEETS, MAX_LABEL, SAFE_FORMATS, KINDS, _value)
 
@@ -502,7 +503,7 @@ def analyze(wb, selections=None, header_depths=None, *, auto=False, notices=()):
         for cleared,body_text in pending_overlaps:
             for label in cleared:
                 heading_overlaps.update(x for x in sensitive if (x==label or 6<=len(x)<=128 and x in label) and x not in body_text)
-        if getattr(wb.properties,"creator",None)=="Sheet Forge" and "own_output" not in remarks:remarks.append("own_output")
+        if getattr(wb.properties,"creator",None) in (NAME,"Sheet Forge") and "own_output" not in remarks:remarks.append("own_output")
         return Project(tuple(regions),sensitive,headings,numeric_source,frozenset(notices),heading_overlaps,tuple(remarks),
                        _decision_places(wb) if "decision_block" in notices else ())
     except ForgeError:
@@ -644,7 +645,7 @@ def build(project: Project, rows: int | None, rules: dict[tuple[int,int],Rule] |
         if key not in offsets:raise ForgeError("ID capacity or source collision: choose a longer pattern",code="id_capacity",where=id_fields[key])
     wb = Workbook()
     wb.remove(wb.active)
-    wb.properties.creator = "Sheet Forge"
+    wb.properties.creator = NAME
     approved_cells={}
     approved_titles={}
     origins={}

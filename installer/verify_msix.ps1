@@ -5,6 +5,7 @@ if($env:GITHUB_ACTIONS -ne 'true'){throw 'CI only'}
 if($Thumbprint -notmatch '^[A-Fa-f0-9]{40}$'){throw 'CI certificate required'}
 $name='SheetForge.CiOnly'
 $subject=(Get-Item -LiteralPath "Cert:\CurrentUser\My\$Thumbprint").Subject
+if(!$env:SF_NAME -or !$env:SF_VERSION){throw 'Name and version required'}
 $work=Join-Path $env:RUNNER_TEMP 'sheetforge-msix'
 New-Item -ItemType Directory $work | Out-Null
 $msix="$work\SheetForge.msix"
@@ -35,7 +36,7 @@ try{
   $limit=(Get-Date).AddSeconds(90);$window=$null
   while(!$window -and (Get-Date) -lt $limit){
     Start-Sleep -Milliseconds 500
-    $window=Get-Process SheetForge -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe -and $_.MainWindowTitle -like 'Sheet Forge*'} | Select-Object -First 1
+    $window=Get-Process SheetForge -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe -and $_.MainWindowTitle -ceq "$env:SF_NAME $env:SF_VERSION"} | Select-Object -First 1
   }
   if(!$window){throw 'Packaged app did not open its window'}
   $window.CloseMainWindow() | Out-Null

@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sheet_forge.feed import REPO  # noqa: E402
 from sheet_forge.update import version_tuple  # noqa: E402
-from sheet_forge.version import TRUSTED_SIGNER_SHA256  # noqa: E402
+from sheet_forge.version import EVALUATION, TRUSTED_SIGNER_SHA256  # noqa: E402
 
 SOURCES = {("feature/m1-m2-synthetic-core", "pull_request"), ("main", "push")}
 
@@ -51,6 +51,8 @@ def tree(commit):
 
 
 def main(run_id, notes):
+    if not EVALUATION:
+        raise SystemExit("The stable version goes to the Microsoft Store only")
     if TRUSTED_SIGNER_SHA256:
         raise SystemExit("Signed updates are in use; an unsigned Setup would block them")
     run = json.loads(gh("api", f"repos/{REPO}/actions/runs/{int(run_id)}"))

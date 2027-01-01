@@ -7,7 +7,7 @@ import webbrowser
 import tkinter as tk
 from tkinter import ttk, messagebox
 from . import feed, update
-from .version import VERSION, TRUSTED_SIGNER_SHA256
+from .version import NAME, VERSION, TRUSTED_SIGNER_SHA256
 
 
 def twice(call, wait=2):
@@ -87,7 +87,7 @@ class UpdateActions:
                     self.download_evaluation(c)
                 return
             if not update.installed():
-                messagebox.showinfo("更新","更新は、インストールしたSheet Forgeから行ってください。");return
+                messagebox.showinfo("更新",f"更新は、インストールした{NAME}から行ってください。");return
             if messagebox.askyesno("更新",f"v{c.version} に更新しますか？\n\nダウンロードして署名を確かめたあと、アプリを閉じて更新を始めます。"):
                 self.download_online(c)
         threading.Thread(target=worker,daemon=True).start()
@@ -110,7 +110,7 @@ class UpdateActions:
             self.update_btn.configure(text="更新を確認",state="normal")
             if ok and self.project is None:
                 self.status.set(f"v{c.version} をダウンロードしました。いま使っている版は、まだ変わっていません。")
-                if messagebox.askyesno("ダウンロードしました","配布元のファイルと同じことを確かめました。Sheet Forgeを閉じてから、保存先のSetupを実行すると更新できます。\n\n正式な署名のない評価版なので、Windowsの警告が出ることがあります。所属先の規則に従って実行してください。\n\n保存先を開きますか？"):
+                if messagebox.askyesno("ダウンロードしました",f"配布元のファイルと同じことを確かめました。{NAME}を閉じてから、保存先のSetupを実行すると更新できます。\n\n正式な署名のない評価版なので、Windowsの警告が出ることがあります。所属先の規則に従って実行してください。\n\n保存先を開きますか？"):
                     try:os.startfile(str(p.parent))
                     except OSError:messagebox.showerror("更新","保存先を開けませんでした。「その他」の「ダウンロードした更新の保存先を開く」から、もう一度お試しください。")
             else:
@@ -175,7 +175,7 @@ class UpdateActions:
             messagebox.showinfo("更新","作業中は更新できません。「別の表で作る」で最初の画面に戻ってください。"); return
         try:
             if not update.installed():
-                messagebox.showinfo("更新","更新は、インストールしたSheet Forgeから行ってください。"); return
+                messagebox.showinfo("更新",f"更新は、インストールした{NAME}から行ってください。"); return
             p=update.discover(update.inbox())
         except Exception:
             messagebox.showerror("更新","更新フォルダーを確認できませんでした。"); return
