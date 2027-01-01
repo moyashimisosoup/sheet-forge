@@ -673,7 +673,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
             bubble.pack(fill="x", pady=pad(0, 8))
             for text, style in ((title, "Card.Strong.TLabel"), (description, "Card.Hint.TLabel"), (example, "Card.TLabel")):
                 ttk.Label(bubble, text=text, style=style, wraplength=wrap - px(32)).pack(anchor="w", pady=pad(0, 2))
-        ttk.Label(frame, text="共有の可否は、所属組織の規則等に基づいてご判断ください。", style="Hint.TLabel", wraplength=wrap).pack(anchor="w", pady=pad(2, 6))
+        ttk.Label(frame, text="共有の可否は、所属組織の規則等に基づき、ご自身の責任でご判断ください。", style="Hint.TLabel", wraplength=wrap).pack(anchor="w", pady=pad(2, 6))
         ok = []
         if saving:
             skip = tk.BooleanVar(d, False)
