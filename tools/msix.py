@@ -13,7 +13,7 @@ from xml.sax.saxutils import quoteattr, escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sheet_forge.icon import png
-from sheet_forge.version import VERSION
+from sheet_forge.version import NAME, VERSION
 
 # The unplated names keep Windows from drawing a coloured square behind the icon on the taskbar.
 SIZES = (16, 24, 32, 48, 256)
@@ -34,7 +34,7 @@ def manifest(name, publisher, shown, version=VERSION):
   IgnorableNamespaces="uap rescap">
   <Identity Name={quoteattr(name)} Publisher={quoteattr(publisher)} Version="{version}.0" ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>Sheet Forge</DisplayName>
+    <DisplayName>{NAME}</DisplayName>
     <PublisherDisplayName>{escape(shown)}</PublisherDisplayName>
     <Logo>Assets\\StoreLogo.png</Logo>
   </Properties>
@@ -46,7 +46,7 @@ def manifest(name, publisher, shown, version=VERSION):
   </Resources>
   <Applications>
     <Application Id="SheetForge" Executable="SheetForge.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="Sheet Forge" Description="Excelの表の中身を架空のデータに入れ替えます。" BackgroundColor="transparent"
+      <uap:VisualElements DisplayName="{NAME}" Description="Excelの表の中身を架空のデータに入れ替えます。" BackgroundColor="transparent"
         Square150x150Logo="Assets\\Square150x150Logo.png" Square44x44Logo="Assets\\Square44x44Logo.png" />
     </Application>
   </Applications>

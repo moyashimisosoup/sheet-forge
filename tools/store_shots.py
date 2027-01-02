@@ -1,8 +1,8 @@
 """Screens for the Microsoft Store listing, made from the built-in invented table only.
 
 Usage: python tools/store_shots.py OUTDIR
-The Store asks for at least 1366x768. The screens are drawn at 150% and show the release wording,
-so they are correct only once the evaluation notice has really been dropped (sheet_forge/version.py).
+The Store asks for at least 1366x768. The screens are drawn at 150% and show what the installed app shows,
+so an evaluation build is refused.
 """
 import sys
 import time
@@ -19,10 +19,13 @@ MINIMUM = (1366, 768)
 def main(out):
     out.mkdir(parents=True, exist_ok=True)
     from sheet_forge import gui
+    from sheet_forge.version import EVALUATION
+    if EVALUATION:
+        raise SystemExit("The Store shows the stable version only")
     from sheet_forge.dpi import configure_dpi
     configure_dpi()
     bad = []
-    with patch.object(gui, "EVALUATION", False), patch.object(gui, "SUFFIX", ""), patch.object(gui, "packaged", lambda: True):
+    with patch.object(gui, "packaged", lambda: True):
         root = tk.Tk()
         root.tk.call("tk", "scaling", 144 / 72)
         app = gui.StudioApp(root)

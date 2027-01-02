@@ -25,7 +25,7 @@ from .schema_import import load_schema
 from .studio import load_project
 from .theme import ACCENT, ACCENT_LINE, ACCENT_SOFT, CARD, LINE, Theme
 from .update_actions import UpdateActions
-from .version import EVALUATION, SUFFIX, TRUSTED_SIGNER_SHA256, VERSION
+from .version import EVALUATION, NAME, SUFFIX, TRUSTED_SIGNER_SHA256, VERSION
 
 PREVIEW_ROWS = 30
 MENU_KINDS = ("name", "kana", "email", "phone", "address", "postal", "id", "serial", "category", "number", "date", "datetime", "time", "bool", "text", "blank")
@@ -48,7 +48,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
 
     def __init__(self, root):
         self.root = root
-        root.title(f"Sheet Forge {VERSION}{SUFFIX}")
+        root.title(f"{NAME} {VERSION}{SUFFIX}")
         self.theme = Theme(root)
         self.install()
         self.pending_update = self.notified_update = self.online_candidate = self.online_checked = None
@@ -85,7 +85,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         px, pad = self.theme.px, self.theme.pad
         header = ttk.Frame(self.root, padding=pad(20, 12, 14, 6))
         header.pack(fill="x")
-        ttk.Label(header, text="Sheet Forge", style="Title.TLabel").pack(side="left")
+        ttk.Label(header, text=NAME, style="Title.TLabel").pack(side="left")
         self.steps = []
         steps = ttk.Frame(header)
         steps.pack(side="left", padx=pad(26, 0))
@@ -98,7 +98,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         more = ttk.Menubutton(header, text="その他")
         more.pack(side="right")
         self.update_btn = ttk.Button(header, text="更新を確認", style="Quiet.TButton", command=self.check_online)
-        self.updates = not packaged()  # The Store updates its own packages.
+        self.updates = EVALUATION and not packaged()  # The Store updates its own packages.
         self.auto_check = tk.BooleanVar(value=self.updates and update.auto_enabled())
         self.online_check = tk.BooleanVar(value=self.updates and update.online_enabled())
         menu = self.menu = tk.Menu(more, tearoff=False)
@@ -292,7 +292,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
     def open_json(self):
         if self.blocked_by_other_work():
             return
-        name = filedialog.askopenfilename(title="構造JSONを選ぶ", filetypes=[("Sheet Forgeの構造JSON", "*.json")])
+        name = filedialog.askopenfilename(title="構造JSONを選ぶ", filetypes=[(f"{NAME}の構造JSON", "*.json")])
         if name:
             self.open_schema(Path(name))
 
@@ -326,7 +326,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
         try:
             imported = self.work("構造JSONを読み込んでいます…", lambda: load_schema(p))
         except Exception:
-            messagebox.showinfo("読み込めませんでした", "Sheet Forgeで保存した構造JSONではないか、内容が変更されています。もう一度保存したものを選んでください。")
+            messagebox.showinfo("読み込めませんでした", f"{NAME}で保存した構造JSONではないか、内容が変更されています。もう一度保存したものを選んでください。")
             return
         finally:
             self.input_busy = False
@@ -673,7 +673,7 @@ class StudioApp(Desktop, DetailSettings, UpdateActions):
             bubble.pack(fill="x", pady=pad(0, 8))
             for text, style in ((title, "Card.Strong.TLabel"), (description, "Card.Hint.TLabel"), (example, "Card.TLabel")):
                 ttk.Label(bubble, text=text, style=style, wraplength=wrap - px(32)).pack(anchor="w", pady=pad(0, 2))
-        ttk.Label(frame, text="共有の可否は、所属組織の規則等に基づいてご判断ください。", style="Hint.TLabel", wraplength=wrap).pack(anchor="w", pady=pad(2, 6))
+        ttk.Label(frame, text="共有の可否は、所属組織の規則等に基づき、ご自身の責任でご判断ください。", style="Hint.TLabel", wraplength=wrap).pack(anchor="w", pady=pad(2, 6))
         ok = []
         if saving:
             skip = tk.BooleanVar(d, False)
@@ -818,7 +818,7 @@ def main(ready_event=None):
     except update.UpdateError:
         root = tk.Tk()
         root.withdraw()
-        messagebox.showinfo("Sheet Forge", "Sheet Forgeはすでに起動しています。タスクバーから開いてください。")
+        messagebox.showinfo(NAME, f"{NAME}はすでに起動しています。タスクバーから開いてください。")
         root.destroy()
         return
     if pending:

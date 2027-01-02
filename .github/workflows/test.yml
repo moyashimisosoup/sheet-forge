@@ -70,17 +70,17 @@ jobs:
         run: |
           if (!(Test-Path dist/SheetForge/SheetForge.exe)) { throw "Missing executable" }
           $v=[Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path dist/SheetForge/SheetForge.exe).Path)
-          if ($v.ProductName -cne 'Sheet Forge' -or $v.ProductVersion -cne $env:SF_VERSION) { throw "Unexpected version resource" }
-          Compress-Archive -Path dist/SheetForge -DestinationPath SheetForge-evaluation-win.zip
-          (Get-FileHash SheetForge-evaluation-win.zip -Algorithm SHA256).Hash.ToLower() + "  SheetForge-evaluation-win.zip" | Set-Content SHA256SUMS.txt
+          if ($v.ProductName -cne $env:SF_NAME -or $v.ProductVersion -cne $env:SF_VERSION) { throw "Unexpected version resource" }
+          Compress-Archive -Path dist/SheetForge -DestinationPath SheetForge-win.zip
+          (Get-FileHash SheetForge-win.zip -Algorithm SHA256).Hash.ToLower() + "  SheetForge-win.zip" | Set-Content SHA256SUMS.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: SheetForge-evaluation-windows
+          name: SheetForge-${{ env.SF_VERSION }}-${{ env.SF_CHANNEL }}-windows
           path: |
-            SheetForge-evaluation-win.zip
+            SheetForge-win.zip
             SHA256SUMS.txt
           retention-days: 7
-      - name: Compile unsigned evaluation setup and synthetic upgrade fixture
+      - name: Compile unsigned setup and synthetic upgrade fixture
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -157,7 +157,7 @@ jobs:
       - name: Generate independent synthetic acceptance workbook
         shell: pwsh
         run: python -m sheet_forge.fixture setup-dist/SheetForge-synthetic-acceptance.xlsx
-      - name: Hash evaluation setup
+      - name: Hash setup
         shell: pwsh
         run: |
           $exe=Get-Item "setup-dist/SheetForge-Setup-$env:SF_VERSION.exe"
@@ -165,9 +165,11 @@ jobs:
           $fixture=Get-Item setup-dist/SheetForge-synthetic-acceptance.xlsx
           $fixtureHash=(Get-FileHash $fixture.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText((Join-Path $exe.DirectoryName 'SETUP-SHA256.txt'),"$hash  $($exe.Name)"+[Environment]::NewLine+"$fixtureHash  $($fixture.Name)"+[Environment]::NewLine)
-          @{app="APP-037";version=$env:SF_VERSION;channel="evaluation";commit=$env:GITHUB_SHA;run=$env:GITHUB_RUN_ID;setup_sha256=$hash;fixture_sha256=$fixtureHash;signature="unsigned evaluation";real_data_approved=$false} | ConvertTo-Json | Set-Content setup-dist/BUILD-INFO.json -Encoding utf8
+          @{app="APP-037";version=$env:SF_VERSION;channel=$env:SF_CHANNEL;commit=$env:GITHUB_SHA;run=$env:GITHUB_RUN_ID;setup_sha256=$hash;fixture_sha256=$fixtureHash;signature="unsigned";real_data_approved=$false} | ConvertTo-Json | Set-Content setup-dist/BUILD-INFO.json -Encoding utf8
           Write-Host "Signature status: $((Get-AuthenticodeSignature -LiteralPath $exe.FullName).Status)"
+      # The stable version is for the Microsoft Store only, so its Setup is tested above but never handed out.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: env.SF_CHANNEL == 'evaluation'
         with:
           name: SheetForge-${{ env.SF_VERSION }}-evaluation-setup
           path: setup-dist/

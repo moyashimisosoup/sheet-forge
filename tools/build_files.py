@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sheet_forge.icon import ico
-from sheet_forge.version import VERSION
+from sheet_forge.version import CHANNEL, NAME, VERSION
 
 SHIPPED = ("openpyxl", "et-xmlfile", "defusedxml", "pyinstaller")
 
@@ -35,15 +35,15 @@ def next_version():
 def details(name, version=VERSION):
     """What Windows shows under Properties > Details, and what a signed file is recognised by."""
     numbers = tuple(map(int, version.split("."))) + (0,)
-    texts = {"CompanyName": "Sheet Forge", "FileDescription": "Sheet Forge", "FileVersion": version, "InternalName": name,
-             "OriginalFilename": name + ".exe", "ProductName": "Sheet Forge", "ProductVersion": version}
+    texts = {"CompanyName": NAME, "FileDescription": NAME, "FileVersion": version, "InternalName": name,
+             "OriginalFilename": name + ".exe", "ProductName": NAME, "ProductVersion": version}
     rows = ", ".join(f"StringStruct({k!r}, {v!r})" for k, v in texts.items())
     return (f"VSVersionInfo(ffi=FixedFileInfo(filevers={numbers}, prodvers={numbers}, mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)), "
             f"kids=[StringFileInfo([StringTable('041104B0', [{rows}])]), VarFileInfo([VarStruct('Translation', [0x0411, 1200])])])\n")
 
 
 def notices():
-    parts = ["Sheet Forge contains the following third-party software.\n"]
+    parts = [f"{NAME} contains the following third-party software.\n"]
     base = Path(sys.base_prefix)
     python = next((p for p in (base / "LICENSE.txt", base / "LICENSE") if p.is_file()), None)
     if python is None:
@@ -72,7 +72,7 @@ def trim(folder):
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["env"]:
-        print(f"SF_VERSION={VERSION}\nSF_RANK={rank(VERSION)}\nSF_NEXT={next_version()}\nSF_NEXT_RANK={rank(next_version())}")
+        print(f"SF_VERSION={VERSION}\nSF_CHANNEL={CHANNEL}\nSF_NAME={NAME}\nSF_RANK={rank(VERSION)}\nSF_NEXT={next_version()}\nSF_NEXT_RANK={rank(next_version())}")
     elif len(sys.argv) == 3 and sys.argv[1] == "icon":
         Path(sys.argv[2]).write_bytes(ico())
     elif len(sys.argv) == 4 and sys.argv[1] == "details":

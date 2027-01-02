@@ -26,6 +26,10 @@ class StorePackageTests(unittest.TestCase):
             identity = root.find(FOUNDATION + "Identity")
             self.assertEqual((identity.get("Publisher"), identity.get("Version")), ("CN=A & B, O=\"C\"", VERSION + ".0"))
             self.assertEqual([c.get("Name") for c in root.find(FOUNDATION + "Capabilities")], ["runFullTrust"])
+            uap = "{http://schemas.microsoft.com/appx/manifest/uap/windows10}"
+            shown = [root.find(f"{FOUNDATION}Properties/{FOUNDATION}DisplayName").text, root.find(f".//{uap}VisualElements").get("DisplayName")]
+            self.assertEqual(shown, ["Dummy Table Maker"] * 2)
+            self.assertEqual(root.find(f".//{FOUNDATION}Application").get("Executable"), "SheetForge.exe")
             for file, size in LOGOS.items():
                 data = (out / "Assets" / file).read_bytes()
                 self.assertEqual(struct.unpack(">II", data[16:24]), (size, size))
@@ -35,23 +39,25 @@ class StorePackageTests(unittest.TestCase):
         for name, publisher, shown in (("a b", "CN=x", "x"), ("Sheet.Forge", "x", "x"), ("Sheet.Forge", "CN=x", " ")):
             self.assertRaises(ValueError, manifest, name, publisher, shown)
 
-    def test_updates_are_left_to_the_store(self):
+    def test_only_an_evaluation_setup_updates_itself(self):
         self.assertFalse(package.packaged())
         labels = {}
-        for inside in (False, True):
+        for inside, evaluation in ((False, True), (True, True), (False, False), (True, False)):
             try:
                 root = tk.Tk()
             except tk.TclError as exc:
                 self.skipTest(f"no display: {exc}")
             root.withdraw()
             try:
-                with patch("sheet_forge.gui.packaged", return_value=inside):
+                with patch("sheet_forge.gui.packaged", return_value=inside), patch("sheet_forge.gui.EVALUATION", evaluation):
                     app = StudioApp(root)
                 menu = app.menu
-                labels[inside] = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1) if menu.type(i) != "separator"]
-                self.assertEqual(bool(app.update_btn.winfo_manager()), not inside)
+                labels[inside, evaluation] = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1) if menu.type(i) != "separator"]
+                self.assertEqual(bool(app.update_btn.winfo_manager()), evaluation and not inside)
+                self.assertFalse(app.updates and (inside or not evaluation))
             finally:
                 root.destroy()
-        self.assertIn("新しい版を確認する", labels[False])
-        self.assertFalse([x for x in labels[True] if "版を" in x or "更新" in x or "配布" in x])
-        self.assertIn("構造JSONから作る…", labels[True])
+        self.assertIn("新しい版を確認する", labels.pop((False, True)))
+        for quiet in labels.values():
+            self.assertFalse([x for x in quiet if "版を" in x or "更新" in x or "配布" in x])
+            self.assertIn("構造JSONから作る…", quiet)

@@ -207,6 +207,7 @@ def reminder_flow(app, simple, blocked):
             def wait(dialog, window=None):
                 found = texts(dialog)
                 check("通常の利用例" in found and "値がダミーでも注意が必要な例" in found, "both examples shown")
+                check(any("ご自身の責任で" in t for t in found), "responsibility stated")
                 check(not any("合否" in t or "入学" in t for t in found), "neutral wording")
                 if skip:
                     press(dialog, "次から表示しない")

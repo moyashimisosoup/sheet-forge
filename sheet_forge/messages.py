@@ -1,5 +1,6 @@
 """What to tell the user when something stops: the reason and the next step. No source text."""
 from .core import MAX_ARCHIVE, MAX_CELLS, MAX_COLS, MAX_ROWS
+from .version import NAME
 
 LIMITS = f"表が大きすぎます（{MAX_ROWS:,}行・{MAX_COLS}列・全体で{MAX_CELLS // 10000}万セル・{MAX_ARCHIVE // 1024 // 1024}MBまで）。必要な部分だけをコピーして貼り付けてください。"
 CODES = {
@@ -35,7 +36,7 @@ REMARKS = {
     "total": "合計などの集計行は、出力に含めていません。",
     "data_merges": "表の中身のセル結合は、解除して作っています。",
     "many_tables": "表の数が多いため、シート全体を1つの表として扱いました。範囲は「細かい設定」で選べます。",
-    "own_output": "Sheet Forgeで作ったファイルのようです。",
+    "own_output": f"{NAME}で作ったファイルのようです。",
 }
 
 

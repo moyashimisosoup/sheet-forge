@@ -1,6 +1,8 @@
-# 署名と配布の方式（2026-12-29 時点）
+# 署名と配布の方式（2027-01-01 時点）
 
-署名、アカウント登録、有料契約、main統合、公開は本人の承認が必要。この文書は選択肢と手順をまとめたもので、どれも実行していない。リポジトリは公開（本人の決定 2026-12-29）。
+署名、アカウント登録、有料契約、main統合、公開は本人の承認が必要。リポジトリは公開（本人の決定 2026-12-29）。
+
+本人の決定（2027-01-01）: Microsoft Storeだけで、正式版「Dummy Table Maker」1.0.0を無料で一般公開する。個人の登録と名前の予約は済んだ。提出はまだしていない。
 
 ## 推奨: Microsoft Store（MSIX）
 
@@ -8,12 +10,17 @@
 
 | 方式 | 費用 | 日本の個人 | Sheet Forgeでの課題 |
 |---|---|---|---|
-| Microsoft Store（MSIX） | 登録無料 | 使える見込み（約200の市場。日本の明記は未確認） | 審査がある。職場のPCでStoreが禁止されていると入れられない |
+| Microsoft Store（MSIX） | 登録無料 | 使える（2027-01-01に登録済み） | 審査がある。職場のPCでStoreが禁止されていると入れられない |
 | SSL.com の個人向け証明書とクラウド署名 | 署名サービスが年180ドルから。証明書代は別（未確認） | 国の条件は未確認 | 証明書は最長458日。更新のたびに、アプリに固定した署名者の値が変わる |
 | Azure Artifact Signing | 月9.99ドルから | 使えない（個人は米国とカナダだけ） | 法人なら日本も対象 |
-| SignPath Foundation | 無料 | 使える見込み | オープンソースのライセンスが条件。リポジトリは公開になったが、ライセンスが未設定。審査がある |
+| SignPath Foundation | 無料 | 国の条件は記載なし（未確認） | 全部品がOSI承認のライセンスであること、署名したい形での公開が済んでいること、GitHubとSignPathの多要素認証、署名方針の掲載、公開ごとの手動承認が条件。評判も審査され、受理の保証はない。署名者名は「SignPath Foundation」になる |
+| Certum Open Source Code Signing | クラウド版49ユーロ（2026-12-29の表示） | 国の条件は記載なし（未確認） | 本人の氏名が証明書に載る。身分証と請求書が要る。オープンソースが条件。CIから自動で署名できるかは未確認 |
+
+Setupに署名しても、新しいファイルは評判がたまるまでSmartScreenの警告が出ることがある。EV証明書でも同じ。Storeから入れる場合は出ない。
 
 出典:
+- https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation
+- https://shop.certum.eu/open-source-code-signing-on-simplysign.html
 - https://learn.microsoft.com/en-us/windows/apps/publish/whats-new-individual-developer
 - https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/choose-distribution-path
 - https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/visibility-options
@@ -21,6 +28,8 @@
 - https://www.ssl.com/faqs/which-code-signing-certificate-do-i-need-ev-ov/
 - https://www.ssl.com/guide/esigner-pricing-for-code-signing/
 - https://signpath.org/terms
+
+個人で出すときの条件と未確認の点は [store/INDIVIDUAL.md](store/INDIVIDUAL.md) にまとめた。
 
 ## 配る相手を絞る方法（Store）
 
@@ -41,15 +50,16 @@
 ## 本人の作業（Storeを選ぶ場合）
 
 1. https://storedeveloper.microsoft.com から個人で登録する。本人確認に身分証と顔写真を使う。
-2. Partner Centerで「Sheet Forge」の名前を予約する。
-3. 「製品ID」の3つの値（Identity/Name、Publisher、PublisherDisplayName）を伝える。公開される値で、秘密ではない。発行者名はStoreに表示される。
+2. Partner Centerで「Dummy Table Maker」の名前を予約する。
+3. 「製品ID」の3つの値（Identity/Name、Publisher、PublisherDisplayName）を、最終MSIXを作るときに手元で入力する。リポジトリ、CIのログ、引き継ぎの文書には書かない。
+
+1と2は済んだ（2027-01-01）。
 
 ## 公開までに決めること
 
-- 評価版の表示と「実在の個人情報を使わない」という案内を外すか。外すには、実データでの安全性の受け入れが先に必要。
-- 公開範囲（限定公開、直接リンク、一般公開）。
-- プライバシーポリシーの掲載先と、問い合わせ先。
-- Setup版を使っているPCからの移行。Store版は別のアプリとして入る。設定は引き継がない。
+- 実データの利用は、利用者自身の責任で行うことを明記して認める（本人の決定 2027-01-01）。
+- 配る市場、プライバシーポリシーの掲載先、問い合わせ先。案は [store/LISTING.md](store/LISTING.md) にある。
+- Setup版を使っているPCからの移行。Store版は別のアプリとして入る。設定を引き継ぐかは実機で確かめる。
 
 ## Setup版の署名について
 
